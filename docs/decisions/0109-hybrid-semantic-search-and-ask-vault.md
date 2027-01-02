@@ -71,6 +71,11 @@ or `sync_events` wire formats (`PRINCIPLES §4`):
 
 - `vec` stores L2-normalized `f32` little-endian bytes (`dims * 4`).
   At 256 dims (MRL), 5,000 captures occupy ~5.1 MB on disk.
+- Embedding vectors are validated before storage and during cosine
+  scans: empty, all-zero, non-finite, norm-overflowing, or
+  over-limit (`> 4096` dims) vectors are rejected on upsert/query
+  and ignored as corrupt stored rows; a stored blob whose `dims`
+  metadata disagrees with its byte length never compares.
 - `content_hash` is the BLAKE3 hash of the canonical embedding text
   (`title + summary + body + transcript + tags + image_caption`).
   When a capture is edited, enriched by AI, or arrives via sync, a

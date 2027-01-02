@@ -72,12 +72,19 @@ Repo facts verified while writing this ADR:
    field must be present per patch.
 5. **Input bounds** (validated before the engine sees anything):
    title ≤ 500 chars; body ≤ 64 KiB; tags ≤ 32 (trim, lowercase,
-   dedupe, each ≤ 64 chars); links ≤ 32 (trimmed non-empty URL ≤ 2048
-   chars, display domain defaults to the URL host); `collection_ids`
+   dedupe, each ≤ 64 chars — overlong tags are rejected, never
+   truncated); links ≤ 32 (trimmed non-empty URL ≤ 2048 chars, title
+   ≤ 500 chars, domain ≤ 253 chars, display domain defaults to the
+   URL host and is checked against the same bound); `collection_ids`
    ≤ 32 and must reference live collections; collection name ≤ 120
-   chars; `created_at`/`due_at` are strict ASCII
-   `YYYY-MM-DDTHH:MM:SS` (hand-rolled validator, no parser dep);
-   task status accepts `upcoming`/`pending`/`done`/`completed`.
+   chars; task `due_label` ≤ 120 chars; `created_at`/`due_at` are
+   strict ASCII `YYYY-MM-DDTHH:MM:SS` (hand-rolled validator, no
+   parser dep); task status accepts `upcoming`/`pending`/`done`/
+   `completed`. Read filters are bounded too: `list_captures` `cursor`
+   is an entity id, `tag` ≤ 64 chars, `since` is strict
+   `YYYY-MM-DDTHH:MM:SS`; `list_tasks` `capture_id` is an entity id;
+   `search` `q` is trimmed, non-blank, and ≤ 256 chars. Every rejected
+   input carries a deliberate `BadRequest` code and safe message.
 6. **Observer fires strictly after the lock.**
    `MutationObserver::on_mutation(kind)` runs once per **committed**
    mutation, after `Workspace::with` has released the mutex — never on

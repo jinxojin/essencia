@@ -97,6 +97,11 @@ mirroring the identity-store pattern; model *files* are not secret,
 but live outside backup rules either way). A custom GGUF is
 selectable for text/vision tasks, a custom `.bin` for speech;
 mismatched task/format pairings are refused at selection time.
+Copies are bounded: a provider-declared size over the free-space cap
+(plus an 8 GiB backstop) is rejected before the target opens, the
+stream copy enforces the same cap (`writeHeaderAndCopy`), and any
+partial copy is removed on failure or cancellation. Speaker `.onnx`
+and LiteRT-LM `.litertlm` imports use the same bounded copy.
 
 **5. Trigger is manual, per capture, foreground.** Each capture row
 gets a Process action (by kind: note → text, voice → transcribe

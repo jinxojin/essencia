@@ -39,6 +39,16 @@ use essencia_core::workspace::Workspace;
 /// ALPN for the sync protocol.
 pub const ALPN: &[u8] = b"essencia-sync/v1";
 
+/// Deadline for the pre-authentication half of a connection: the QUIC
+/// connecting wait plus accepting the peer's stream and receiving its
+/// `Hello`. A stalled or hostile peer cannot hold a listener open forever.
+pub const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Cap on decoded frames buffered while waiting for the peer's `Hello`.
+/// Legitimate peers send `Hello` first; anything else queued behind is
+/// bounded so a hostile peer cannot exhaust memory with tiny frames.
+pub const MAX_PRE_AUTH_PENDING: usize = 64;
+
 /// What one session accomplished.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionStats {
@@ -259,13 +269,25 @@ pub async fn sync_now_with_blobs_controlled(
     run_session_with_blobs_controlled(conn, workspace, exchange, control).await
 }
 
+/// Accepts one inbound connection, bounding the QUIC connecting wait.
+async fn accept_connecting(
+    incoming: iroh::endpoint::Incoming,
+    timeout: std::time::Duration,
+) -> Result<Connection, IrohError> {
+    let connecting = incoming.accept()?;
+    match tokio::time::timeout(timeout, connecting).await {
+        Ok(conn) => Ok(conn?),
+        Err(_) => Err(IrohError::Protocol("incoming handshake timed out")),
+    }
+}
+
 /// Waits for one inbound peer connection and runs a full symmetric session.
 pub async fn serve_and_sync(
     endpoint: &Endpoint,
     workspace: &Workspace,
 ) -> Result<SessionStats, IrohError> {
     let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
-    let conn = incoming.accept()?.await?;
+    let conn = accept_connecting(incoming, HANDSHAKE_TIMEOUT).await?;
     run_session(conn, workspace).await
 }
 
@@ -280,7 +302,7 @@ pub async fn serve_one_sync_with_blobs(
     exchange: BlobExchange,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
     let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
-    let conn = incoming.accept()?.await?;
+    let conn = accept_connecting(incoming, HANDSHAKE_TIMEOUT).await?;
     if conn.alpn() != ALPN {
         return Err(IrohError::Protocol("sync connection on the wrong ALPN"));
     }
@@ -316,14 +338,10 @@ pub async fn serve_loop_with_blobs<F>(
             incoming = endpoint.accept() => incoming,
         };
         let Some(incoming) = incoming else { break };
-        let connecting = match incoming.accept() {
-            Ok(connecting) => connecting,
-            Err(_) => continue,
-        };
         let conn = tokio::select! {
             biased;
             _ = cancel.wait() => break,
-            conn = connecting => conn,
+            conn = accept_connecting(incoming, HANDSHAKE_TIMEOUT) => conn,
         };
         let conn = match conn {
             Ok(conn) => conn,
@@ -440,7 +458,7 @@ where
     Fut: std::future::Future<Output = bool>,
 {
     let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
-    let conn = incoming.accept()?.await?;
+    let conn = accept_connecting(incoming, HANDSHAKE_TIMEOUT).await?;
     handle_pair_connection(conn, vault, decide).await
 }
 
@@ -455,11 +473,27 @@ where
     F: FnOnce(PairRequestPayload) -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
+    handle_pair_connection_timed(conn, vault, decide, HANDSHAKE_TIMEOUT).await
+}
+
+async fn handle_pair_connection_timed<F, Fut>(
+    conn: Connection,
+    vault: &VaultKey,
+    decide: F,
+    accept_timeout: std::time::Duration,
+) -> Result<PairRequestPayload, IrohError>
+where
+    F: FnOnce(PairRequestPayload) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     if conn.alpn() != PAIR_ALPN {
         return Err(IrohError::Protocol("pair connection on the wrong ALPN"));
     }
     let remote = conn.remote_id();
-    let (mut send, mut recv) = conn.accept_bi().await?;
+    let (mut send, mut recv) = match tokio::time::timeout(accept_timeout, conn.accept_bi()).await {
+        Ok(pair) => pair?,
+        Err(_) => return Err(PairError::Timeout.into()),
+    };
     let message = match tokio::time::timeout(
         std::time::Duration::from_secs(PAIR_DECISION_SECS),
         read_one_pair_message(&mut recv),
@@ -591,6 +625,16 @@ pub async fn run_session_with_blobs_controlled(
     exchange: BlobExchange,
     control: SessionControl,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    run_session_with_blobs_timed(conn, workspace, exchange, control, HANDSHAKE_TIMEOUT).await
+}
+
+async fn run_session_with_blobs_timed(
+    conn: Connection,
+    workspace: &Workspace,
+    exchange: BlobExchange,
+    control: SessionControl,
+    handshake_timeout: std::time::Duration,
+) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
     let mut stats = SessionStats::default();
     control.check_cancel(stats)?;
     // Stream we opened: our outbound + the Ack stream returning to us.
@@ -604,51 +648,69 @@ pub async fn run_session_with_blobs_controlled(
     send.write_all(&encode_frame(&Message::Hello { device })?)
         .await?;
     control.check_cancel(stats)?;
-    // Stream the peer opened: its inbound + our Ack write-back.
-    let (mut ack_send, mut inbound) = match &control.cancel {
-        Some(token) => {
-            tokio::select! {
-                biased;
-                _ = token.wait() => return Err(IrohError::Cancelled(stats)),
-                pair = conn.accept_bi() => pair?,
-            }
-        }
-        None => conn.accept_bi().await?,
-    };
 
-    let mut inbound_decoder = Decoder::default();
-    let mut inbound_buf = vec![0u8; 64 * 1024];
-
-    // The peer's first frame must be its Hello: it names the device our
-    // outbound cursor is keyed on. Anything queued behind it is processed
-    // after the cursor key is known.
-    let mut pending: Vec<Message> = Vec::new();
-    let mut peer_device: Option<DeviceId> = None;
-    while peer_device.is_none() {
-        control.check_cancel(stats)?;
-        let (messages, eof) = match &control.cancel {
+    // Bound the pre-authentication half (accept the peer's stream and read
+    // its Hello) under one deadline; cancellation still interrupts promptly.
+    let handshake = async {
+        // Stream the peer opened: its inbound + our Ack write-back.
+        let (ack_send, mut inbound) = match &control.cancel {
             Some(token) => {
                 tokio::select! {
                     biased;
                     _ = token.wait() => return Err(IrohError::Cancelled(stats)),
-                    // Dropping this read on the cancel path only: the
-                    // session is being abandoned anyway.
-                    read = read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf) => read?,
+                    pair = conn.accept_bi() => pair?,
                 }
             }
-            None => read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf).await?,
+            None => conn.accept_bi().await?,
         };
-        if eof {
-            return Err(IrohError::Protocol("peer closed before its Hello"));
-        }
-        for message in messages {
-            match message {
-                Message::Hello { device } if peer_device.is_none() => peer_device = Some(device),
-                other => pending.push(other),
+
+        let mut inbound_decoder = Decoder::default();
+        let mut inbound_buf = vec![0u8; 64 * 1024];
+
+        // The peer's first frame must be its Hello: it names the device our
+        // outbound cursor is keyed on. Anything queued behind it is processed
+        // after the cursor key is known.
+        let mut pending: Vec<Message> = Vec::new();
+        let mut peer_device: Option<DeviceId> = None;
+        while peer_device.is_none() {
+            control.check_cancel(stats)?;
+            let (messages, eof) = match &control.cancel {
+                Some(token) => {
+                    tokio::select! {
+                        biased;
+                        _ = token.wait() => return Err(IrohError::Cancelled(stats)),
+                        // Dropping this read on the cancel path only: the
+                        // session is being abandoned anyway.
+                        read = read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf) => read?,
+                    }
+                }
+                None => read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf).await?,
+            };
+            if eof {
+                return Err(IrohError::Protocol("peer closed before its Hello"));
+            }
+            for message in messages {
+                match message {
+                    Message::Hello { device } if peer_device.is_none() => {
+                        peer_device = Some(device);
+                    }
+                    other => {
+                        if pending.len() >= MAX_PRE_AUTH_PENDING {
+                            return Err(IrohError::Protocol("too many frames before peer Hello"));
+                        }
+                        pending.push(other);
+                    }
+                }
             }
         }
-    }
-    let peer_device = peer_device.expect("loop exits only with a Hello");
+        let peer_device = peer_device.expect("loop exits only with a Hello");
+        Ok::<_, IrohError>((ack_send, inbound, inbound_decoder, pending, peer_device))
+    };
+    let (mut ack_send, inbound, inbound_decoder, mut pending, peer_device) =
+        match tokio::time::timeout(handshake_timeout, handshake).await {
+            Ok(result) => result?,
+            Err(_) => return Err(IrohError::Protocol("peer handshake timed out")),
+        };
 
     // Authenticate the peer (ADR-0003): sync requires a pairing
     // record for the device claimed in Hello — an unpaired
@@ -678,8 +740,8 @@ pub async fn run_session_with_blobs_controlled(
     // two-endpoint test at 100% CPU, never terminating). Awaiting a
     // channel is cancellation-safe, and each reader polls sequentially.
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<StreamItem, IrohError>>(64);
-    tokio::spawn(forward_stream(inbound, tx.clone(), true));
-    tokio::spawn(forward_stream(ack_recv, tx, false));
+    tokio::spawn(forward_stream(inbound, tx.clone(), true, inbound_decoder));
+    tokio::spawn(forward_stream(ack_recv, tx, false, Decoder::default()));
 
     let mut outbound_done = false;
     // One batch in flight per direction: paging again before its Ack would
@@ -1017,8 +1079,8 @@ async fn forward_stream(
     mut recv: RecvStream,
     tx: tokio::sync::mpsc::Sender<Result<StreamItem, IrohError>>,
     is_inbound: bool,
+    mut decoder: Decoder,
 ) {
-    let mut decoder = Decoder::default();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         match read_more(&mut decoder, &mut recv, &mut buf).await {
@@ -1353,5 +1415,123 @@ mod pair_tests {
             .expect("serve loop must stop cleanly on cancel")
             .unwrap();
         let _ = std::fs::remove_dir_all(&blob_dir);
+    }
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+
+    async fn endpoints() -> (Endpoint, Endpoint) {
+        let lookup = memory_lookup();
+        let a = bind_endpoint_with(&lookup).await.unwrap();
+        let b = bind_endpoint_with(&lookup).await.unwrap();
+        advertise(&lookup, &a);
+        advertise(&lookup, &b);
+        (a, b)
+    }
+
+    fn workspace() -> Arc<Workspace> {
+        Workspace::new(
+            Database::open_in_memory().unwrap(),
+            DeviceId::generate(),
+            VaultKey::generate(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn session_handshake_times_out_when_peer_never_sends_hello() {
+        let (a, b) = endpoints().await;
+        let ws = workspace();
+        let peer_b = b.id();
+        let (served, _) = tokio::join!(
+            async {
+                let incoming = b.accept().await.unwrap();
+                let conn = incoming.accept().unwrap().await.unwrap();
+                run_session_with_blobs_timed(
+                    conn,
+                    &ws,
+                    BlobExchange::empty(),
+                    SessionControl::default(),
+                    std::time::Duration::from_millis(100),
+                )
+                .await
+            },
+            async {
+                let conn = a.connect(peer_b, ALPN).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                drop(conn);
+            }
+        );
+        assert!(matches!(
+            served,
+            Err(IrohError::Protocol("peer handshake timed out"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn session_handshake_rejects_too_many_pre_auth_frames() {
+        let (a, b) = endpoints().await;
+        let ws = workspace();
+        let peer_b = b.id();
+        let flood = {
+            let mut bytes = Vec::new();
+            for _ in 0..=MAX_PRE_AUTH_PENDING {
+                bytes.extend(encode_frame(&Message::BatchesDone).unwrap());
+            }
+            bytes
+        };
+        let (served, _) = tokio::join!(
+            async {
+                let incoming = b.accept().await.unwrap();
+                let conn = incoming.accept().unwrap().await.unwrap();
+                run_session_with_blobs_timed(
+                    conn,
+                    &ws,
+                    BlobExchange::empty(),
+                    SessionControl::default(),
+                    std::time::Duration::from_secs(2),
+                )
+                .await
+            },
+            async {
+                let conn = a.connect(peer_b, ALPN).await.unwrap();
+                let (mut send, _recv) = conn.open_bi().await.unwrap();
+                send.write_all(&flood).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                drop(conn);
+            }
+        );
+        assert!(matches!(
+            served,
+            Err(IrohError::Protocol("too many frames before peer Hello"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn pair_handshake_times_out_when_peer_never_opens_stream() {
+        let (a, b) = endpoints().await;
+        let vault = VaultKey::generate();
+        let peer_b = b.id();
+        let (served, _) = tokio::join!(
+            async {
+                let incoming = b.accept().await.unwrap();
+                let conn = incoming.accept().unwrap().await.unwrap();
+                handle_pair_connection_timed(
+                    conn,
+                    &vault,
+                    |_| async { true },
+                    std::time::Duration::from_millis(100),
+                )
+                .await
+            },
+            async {
+                let conn = a.connect(peer_b, PAIR_ALPN).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                drop(conn);
+            }
+        );
+        assert!(matches!(served, Err(IrohError::Pair(PairError::Timeout))));
     }
 }

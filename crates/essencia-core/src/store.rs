@@ -12,6 +12,8 @@
 //! so Android gets a synchronous, runtime-free storage layer that works
 //! identically in unit tests and on-device. See `docs/decisions/0001`.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::crypto::SealedEnvelope;
@@ -641,14 +643,25 @@ impl Database {
     /// Trashed and tombstoned captures are excluded, matching
     /// `capture_kind_counts`.
     pub fn count_captures_with_tag(&self, tag: &str) -> Result<u32, StoreError> {
+        // SQLite's LOWER() is ASCII-only; compare in Rust so Unicode
+        // spellings (e.g. Cyrillic) match case-insensitively.
+        let wanted = tag.to_lowercase();
         let mut stmt = self.conn.prepare(
-            "SELECT COUNT(*) FROM capture_tags ct
+            "SELECT ct.capture_id, ct.tag FROM capture_tags ct
              JOIN captures c ON c.capture_id = ct.capture_id
-             WHERE c.deleted = 0 AND c.deleted_at IS NULL
-               AND LOWER(ct.tag) = ?1",
+             WHERE c.deleted = 0 AND c.deleted_at IS NULL",
         )?;
-        let count: i64 = stmt.query_row(params![tag.to_lowercase()], |row| row.get(0))?;
-        Ok(count as u32)
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut captures = HashSet::new();
+        for row in rows {
+            let (capture_id, stored_tag) = row?;
+            if stored_tag.to_lowercase() == wanted {
+                captures.insert(capture_id);
+            }
+        }
+        Ok(captures.len() as u32)
     }
 
     /// Active captures carrying any of [tags], case-insensitive, counted
@@ -659,21 +672,23 @@ impl Database {
         if tags.is_empty() {
             return Ok(0);
         }
-        let placeholders = vec!["?"; tags.len()].join(",");
-        let sql = format!(
-            "SELECT COUNT(DISTINCT c.capture_id) FROM capture_tags ct
+        let wanted: HashSet<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
+        let mut stmt = self.conn.prepare(
+            "SELECT ct.capture_id, ct.tag FROM capture_tags ct
              JOIN captures c ON c.capture_id = ct.capture_id
-             WHERE c.deleted = 0 AND c.deleted_at IS NULL
-               AND LOWER(ct.tag) IN ({placeholders})"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let lowered: Vec<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
-        let params: Vec<&dyn rusqlite::ToSql> = lowered
-            .iter()
-            .map(|tag| tag as &dyn rusqlite::ToSql)
-            .collect();
-        let count: i64 = stmt.query_row(params.as_slice(), |row| row.get(0))?;
-        Ok(count as u32)
+             WHERE c.deleted = 0 AND c.deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut captures = HashSet::new();
+        for row in rows {
+            let (capture_id, stored_tag) = row?;
+            if wanted.contains(&stored_tag.to_lowercase()) {
+                captures.insert(capture_id);
+            }
+        }
+        Ok(captures.len() as u32)
     }
 
     /// Trashed captures (`deleted_at` set, not tombstoned), most
@@ -720,44 +735,41 @@ impl Database {
 
     /// Case-insensitive task search for the local read-only API
     /// (ADR-0105): every whitespace token must match the task title
-    /// or its due label. `LIKE` wildcards in the query (`%`, `_`,
-    /// `\`) are escaped literally via `ESCAPE '\'`; tombstoned tasks
-    /// never match. Newest first, capped at `limit`; a blank query
-    /// matches nothing.
+    /// or its due label. Matching runs in Rust with Unicode-aware
+    /// `to_lowercase()` so non-ASCII spellings fold correctly, and
+    /// characters like `%`, `_`, and `\` stay literal substrings;
+    /// tombstoned tasks never match. Newest first, capped at `limit`;
+    /// a blank query matches nothing.
     pub fn search_tasks(&self, query: &str, limit: usize) -> Result<Vec<Task>, StoreError> {
         let tokens: Vec<String> = query
             .split_whitespace()
-            .map(|token| {
-                format!(
-                    "%{}%",
-                    token
-                        .replace('\\', "\\\\")
-                        .replace('%', "\\%")
-                        .replace('_', "\\_")
-                )
-            })
+            .map(|token| token.to_lowercase())
             .collect();
-        if tokens.is_empty() {
+        if tokens.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let mut sql = String::from(
-            "SELECT task_id, source_id, title, due_label, status, capture_id, due_at, hlc, origin_device, deleted FROM tasks WHERE deleted = 0",
-        );
-        for (index, _) in tokens.iter().enumerate() {
-            sql.push_str(&format!(
-                " AND (LOWER(title) LIKE ?{slot} ESCAPE '\\' OR LOWER(COALESCE(due_label, '')) LIKE ?{slot} ESCAPE '\\')",
-                slot = index + 1
-            ));
+        let mut stmt = self.conn.prepare(
+            "SELECT task_id, source_id, title, due_label, status, capture_id,
+                    due_at, hlc, origin_device, deleted
+             FROM tasks WHERE deleted = 0 ORDER BY rowid DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let task = row_to_task(row)?;
+            let title = task.title.to_lowercase();
+            let due_label = task.due_label.to_lowercase();
+            if tokens
+                .iter()
+                .all(|token| title.contains(token) || due_label.contains(token))
+            {
+                found.push(task);
+                if found.len() >= limit {
+                    break;
+                }
+            }
         }
-        sql.push_str(&format!(" ORDER BY rowid DESC LIMIT ?{}", tokens.len() + 1));
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut values: Vec<rusqlite::types::Value> = tokens
-            .iter()
-            .map(|token| rusqlite::types::Value::Text(token.clone()))
-            .collect();
-        values.push(rusqlite::types::Value::Integer(limit as i64));
-        let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), row_to_task)?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        Ok(found)
     }
 
     /// Ask Vault task retrieval (T28): strict AND first (exactly
@@ -780,39 +792,30 @@ impl Database {
             return Ok(results);
         }
         // Terms are alphanumeric-only by construction (see
-        // `ask_relaxed_terms`), so no LIKE wildcard can leak in; the
-        // ESCAPE clause is kept for symmetry with `search_tasks`.
-        let patterns: Vec<String> = terms.iter().map(|term| format!("%{term}%")).collect();
-        let mut score = String::new();
-        let mut any_match = String::new();
-        for (index, _) in patterns.iter().enumerate() {
-            let slot = index + 1;
-            let condition = format!(
-                "(LOWER(title) LIKE ?{slot} ESCAPE '\\' \
-                 OR LOWER(COALESCE(due_label, '')) LIKE ?{slot} ESCAPE '\\')"
-            );
-            if index > 0 {
-                score.push_str(" + ");
-                any_match.push_str(" OR ");
+        // `ask_relaxed_terms`) and already lowercased; match them in
+        // Rust so Unicode case folding works on every task field.
+        let mut stmt = self.conn.prepare(
+            "SELECT task_id, source_id, title, due_label, status, capture_id,
+                    due_at, hlc, origin_device, deleted
+             FROM tasks WHERE deleted = 0 ORDER BY rowid DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut scored: Vec<(usize, Task)> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let task = row_to_task(row)?;
+            let title = task.title.to_lowercase();
+            let due_label = task.due_label.to_lowercase();
+            let score = terms
+                .iter()
+                .filter(|term| title.contains(term.as_str()) || due_label.contains(term.as_str()))
+                .count();
+            if score > 0 {
+                scored.push((score, task));
             }
-            score.push_str(&format!("CASE WHEN {condition} THEN 1 ELSE 0 END"));
-            any_match.push_str(&condition);
         }
-        let sql = format!(
-            "SELECT task_id, source_id, title, due_label, status, capture_id, due_at, \
-                    hlc, origin_device, deleted, ({score}) AS ask_score \
-             FROM tasks WHERE deleted = 0 AND ({any_match}) \
-             ORDER BY ask_score DESC, rowid DESC LIMIT ?{}",
-            patterns.len() + 1
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut values: Vec<rusqlite::types::Value> = patterns
-            .iter()
-            .map(|pattern| rusqlite::types::Value::Text(pattern.clone()))
-            .collect();
-        values.push(rusqlite::types::Value::Integer(limit as i64));
-        let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), row_to_task)?;
-        for task in rows.collect::<Result<Vec<_>, _>>()? {
+        // Stable sort keeps the newest-first (rowid DESC) order among ties.
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        for (_, task) in scored {
             if results.len() >= limit {
                 break;
             }

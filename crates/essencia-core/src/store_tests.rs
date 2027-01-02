@@ -703,6 +703,17 @@ fn tag_counts_cover_active_captures_only() {
     assert_eq!(db.count_captures_with_tags(&["meeting"]).unwrap(), 2);
     assert_eq!(db.count_captures_with_tags(&[]).unwrap(), 0);
     assert_eq!(db.count_captures_with_tags(&["nope"]).unwrap(), 0);
+
+    // Unicode (non-ASCII) case folding matches in Rust, not SQLite's
+    // ASCII-only LOWER().
+    let mut cyrillic = Capture::note("заметка", "b", stamp(&device));
+    cyrillic.tags = vec!["Привет".to_string()];
+    db.upsert_capture(&cyrillic).unwrap();
+    assert_eq!(db.count_captures_with_tag("привет").unwrap(), 1);
+    assert_eq!(db.count_captures_with_tag("ПРИВЕТ").unwrap(), 1);
+    assert_eq!(db.count_captures_with_tag("ПриВет").unwrap(), 1);
+    assert_eq!(db.count_captures_with_tags(&["ПРИВЕТ"]).unwrap(), 1);
+    assert_eq!(db.count_captures_with_tag("другое").unwrap(), 0);
 }
 
 #[test]
@@ -933,6 +944,8 @@ fn search_tasks_matches_tokens_case_insensitively_and_escapes_wildcards() {
         .unwrap();
     db.upsert_task(&task("cat_dog toy", "today", false))
         .unwrap();
+    db.upsert_task(&task("Купить Молоко", "Завтра", false))
+        .unwrap();
     db.upsert_task(&task("gone task", "today", true)).unwrap();
 
     // Multi-token AND across title/due_label, case-insensitive.
@@ -953,6 +966,11 @@ fn search_tasks_matches_tokens_case_insensitively_and_escapes_wildcards() {
     assert_eq!(db.search_tasks("cat_dog", 10).unwrap().len(), 1);
     // Tombstoned tasks never match.
     assert!(db.search_tasks("gone", 10).unwrap().is_empty());
+    // Unicode (non-ASCII) case folding matches in Rust, not SQLite's
+    // ASCII-only LOWER().
+    assert_eq!(db.search_tasks("купить молоко", 10).unwrap().len(), 1);
+    assert_eq!(db.search_tasks("МОЛОКО", 10).unwrap().len(), 1);
+    assert_eq!(db.search_tasks("завтра", 10).unwrap().len(), 1);
     // Limit caps the result count.
     assert_eq!(db.search_tasks("today", 1).unwrap().len(), 1);
 }
@@ -1214,6 +1232,7 @@ fn ask_task_search_relaxes_natural_questions_but_strict_does_not() {
     let dentist = task("Book dentist", "Tuesday");
     db.upsert_task(&dentist).unwrap();
     db.upsert_task(&task("Buy milk", "today")).unwrap();
+    db.upsert_task(&task("Позвонить маме", "Сегодня")).unwrap();
 
     let question = "What did I decide about the dentist appointment?";
     assert!(
@@ -1239,4 +1258,9 @@ fn ask_task_search_relaxes_natural_questions_but_strict_does_not() {
     );
     assert!(db.search_tasks_for_ask("   ", 5).unwrap().is_empty());
     assert!(db.search_tasks_for_ask(question, 0).unwrap().is_empty());
+
+    // Relaxed Unicode terms fold case-insensitively too.
+    let hits = db.search_tasks_for_ask("What about ПОЗВОНИТЬ?", 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].title, "Позвонить маме");
 }

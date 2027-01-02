@@ -195,17 +195,20 @@ const MAX_TITLE_CHARS: usize = 500;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_DERIVED_TITLE_CHARS: usize = 80;
 const MAX_TAGS: usize = 32;
-const MAX_TAG_CHARS: usize = 64;
+pub(crate) const MAX_TAG_CHARS: usize = 64;
 const MAX_LINKS: usize = 32;
 const MAX_LINK_URL_CHARS: usize = 2048;
+const MAX_LINK_TITLE_CHARS: usize = 500;
+const MAX_LINK_DOMAIN_CHARS: usize = 253;
 const MAX_COLLECTION_IDS: usize = 32;
 const MAX_COLLECTION_NAME_CHARS: usize = 120;
+const MAX_DUE_LABEL_CHARS: usize = 120;
 
 /// Strict `YYYY-MM-DDTHH:MM:SS` check (floating-local stamps, the
 /// same format the engine writes for `trashed_at`): exact length plus
 /// a real calendar parse, so impossible dates like `2026-02-31` are
 /// rejected (the old hand-rolled range check accepted them).
-fn is_valid_timestamp(raw: &str) -> bool {
+pub(crate) fn is_valid_timestamp(raw: &str) -> bool {
     raw.len() == 19 && chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").is_ok()
 }
 
@@ -224,7 +227,8 @@ fn truncate_chars(raw: &str, max: usize) -> String {
     raw.chars().take(max).collect()
 }
 
-/// Trimmed, lowercased, deduped tags; each capped at 64 chars, the
+/// Trimmed, lowercased, deduped tags; each must be <= 64 chars
+/// (overlong input is rejected, never silently truncated), the
 /// deduped list capped at 32 (cap applies after dedupe, mirroring
 /// `essence_core::domain::normalize_tags`).
 fn normalize_tags(raw: &[String]) -> Result<Vec<String>, ApiError> {
@@ -234,7 +238,13 @@ fn normalize_tags(raw: &[String]) -> Result<Vec<String>, ApiError> {
         if trimmed.is_empty() {
             continue;
         }
-        let tag = truncate_chars(trimmed, MAX_TAG_CHARS).to_lowercase();
+        if trimmed.chars().count() > MAX_TAG_CHARS {
+            return Err(ApiError::BadRequest("tag_too_long"));
+        }
+        let tag = trimmed.to_lowercase();
+        if tag.chars().count() > MAX_TAG_CHARS {
+            return Err(ApiError::BadRequest("tag_too_long"));
+        }
         if !seen.contains(&tag) {
             seen.push(tag);
         }
@@ -260,8 +270,9 @@ fn link_host(url: &str) -> String {
 }
 
 /// Links validated and bounded: non-empty trimmed URLs <= 2048 chars,
-/// at most 32 links; empty titles/domains are trimmed, an empty
-/// domain defaults to the URL host.
+/// titles <= 500 chars, domains <= 253 chars, at most 32 links; empty
+/// titles/domains are trimmed, an empty domain defaults to the URL
+/// host (also checked against the same domain bound).
 fn normalize_links(raw: &[LinkInput]) -> Result<Vec<CaptureLink>, ApiError> {
     if raw.len() > MAX_LINKS {
         return Err(ApiError::BadRequest("too_many_links"));
@@ -272,17 +283,22 @@ fn normalize_links(raw: &[LinkInput]) -> Result<Vec<CaptureLink>, ApiError> {
         if url.is_empty() || url.chars().count() > MAX_LINK_URL_CHARS {
             return Err(ApiError::BadRequest("bad_link"));
         }
-        let domain = {
-            let provided = link.domain.trim();
-            if provided.is_empty() {
-                link_host(url)
-            } else {
-                provided.to_string()
-            }
+        let title = link.title.trim();
+        if title.chars().count() > MAX_LINK_TITLE_CHARS {
+            return Err(ApiError::BadRequest("link_title_too_long"));
+        }
+        let provided_domain = link.domain.trim();
+        let domain = if provided_domain.is_empty() {
+            link_host(url)
+        } else {
+            provided_domain.to_string()
         };
+        if domain.chars().count() > MAX_LINK_DOMAIN_CHARS {
+            return Err(ApiError::BadRequest("link_domain_too_long"));
+        }
         links.push(CaptureLink {
             url: url.to_string(),
-            title: link.title.trim().to_string(),
+            title: title.to_string(),
             domain,
         });
     }
@@ -341,6 +357,16 @@ fn checked_name(raw: &str) -> Result<String, ApiError> {
     }
     if trimmed.chars().count() > MAX_COLLECTION_NAME_CHARS {
         return Err(ApiError::BadRequest("name_too_long"));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Optional trimmed due label <= 120 chars; empty is allowed and
+/// means "no label".
+fn checked_due_label(raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() > MAX_DUE_LABEL_CHARS {
+        return Err(ApiError::BadRequest("due_label_too_long"));
     }
     Ok(trimmed.to_string())
 }
@@ -461,7 +487,10 @@ impl LocalApiService {
         self.require(Scope::Write)?;
         let title = checked_title(input.title.as_deref().unwrap_or(""))?;
         let status = normalize_status(input.status.as_deref())?;
-        let due_label = input.due_label.map(|label| label.trim().to_string());
+        let due_label = match input.due_label {
+            Some(raw) => Some(checked_due_label(&raw)?),
+            None => None,
+        };
         let due_at = match input.due_at.as_deref() {
             None => None,
             Some(raw) if is_valid_timestamp(raw) => Some(raw.to_string()),
@@ -640,7 +669,7 @@ impl LocalApiService {
             PatchField::Absent => None,
         };
         let due_label = match input.due_label {
-            PatchField::Set(raw) => Some(raw.trim().to_string()),
+            PatchField::Set(raw) => Some(checked_due_label(&raw)?),
             PatchField::Clear => Some(String::new()),
             PatchField::Absent => None,
         };
@@ -917,6 +946,71 @@ mod tests {
         assert!(matches!(
             normalize_tags(&many),
             Err(ApiError::BadRequest("too_many_tags"))
+        ));
+        // Exactly 64 chars is accepted; 65 is rejected, never truncated.
+        let accepted = normalize_tags(&["a".repeat(MAX_TAG_CHARS)]).unwrap();
+        assert_eq!(accepted[0].chars().count(), MAX_TAG_CHARS);
+        assert!(matches!(
+            normalize_tags(&["a".repeat(MAX_TAG_CHARS + 1)]),
+            Err(ApiError::BadRequest("tag_too_long"))
+        ));
+    }
+
+    #[test]
+    fn links_reject_overlong_title_and_domain() {
+        let long_title = normalize_links(&[LinkInput {
+            url: "https://example.com".to_string(),
+            title: "t".repeat(MAX_LINK_TITLE_CHARS + 1),
+            domain: String::new(),
+        }]);
+        assert!(matches!(
+            long_title,
+            Err(ApiError::BadRequest("link_title_too_long"))
+        ));
+        let long_domain = normalize_links(&[LinkInput {
+            url: "https://example.com".to_string(),
+            title: String::new(),
+            domain: "d".repeat(MAX_LINK_DOMAIN_CHARS + 1),
+        }]);
+        assert!(matches!(
+            long_domain,
+            Err(ApiError::BadRequest("link_domain_too_long"))
+        ));
+        // A long URL host that becomes the derived domain is checked too.
+        let long_host_url = format!("https://{}.com", "h".repeat(MAX_LINK_DOMAIN_CHARS));
+        let derived = normalize_links(&[LinkInput {
+            url: long_host_url,
+            title: String::new(),
+            domain: String::new(),
+        }]);
+        assert!(matches!(
+            derived,
+            Err(ApiError::BadRequest("link_domain_too_long"))
+        ));
+        // Bounds are inclusive.
+        let accepted = normalize_links(&[LinkInput {
+            url: "https://example.com".to_string(),
+            title: "t".repeat(MAX_LINK_TITLE_CHARS),
+            domain: "d".repeat(MAX_LINK_DOMAIN_CHARS),
+        }])
+        .unwrap();
+        assert_eq!(accepted.len(), 1);
+    }
+
+    #[test]
+    fn due_label_is_trimmed_and_bounded() {
+        assert_eq!(checked_due_label("  Tomorrow  ").unwrap(), "Tomorrow");
+        assert_eq!(checked_due_label("   ").unwrap(), "");
+        assert_eq!(
+            checked_due_label(&"x".repeat(MAX_DUE_LABEL_CHARS))
+                .unwrap()
+                .chars()
+                .count(),
+            MAX_DUE_LABEL_CHARS
+        );
+        assert!(matches!(
+            checked_due_label(&"x".repeat(MAX_DUE_LABEL_CHARS + 1)),
+            Err(ApiError::BadRequest("due_label_too_long"))
         ));
     }
 

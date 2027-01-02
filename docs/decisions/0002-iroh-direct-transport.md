@@ -38,7 +38,11 @@ Constraints that shape the choice:
    already-tested framing codec, then `Done` + EOF. Each side writes a batch,
    then reads what arrives and answers it — no lockstep, no polling, bounded
    by the per-page 256-event cap. `Hello`/`Done` extend *framing*, not the
-   frozen v1 `EventBatch` wire format.
+   frozen v1 `EventBatch` wire format. Handshakes are bounded: stream
+   accept and the peer `Hello` share one ~10 s deadline, connection setup
+   waits are bounded, and at most 64 frames may queue before an
+   authenticated `Hello` (an unauthenticated peer cannot hold a session
+   or force unbounded buffering).
 
 3. **Dial by the paired `EndpointId`; mDNS discovery is a follow-up.**
    Direct dial already works on LAN via the QR-paired node id. LAN auto-

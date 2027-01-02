@@ -26,6 +26,11 @@ object ModelImport {
     /** Honest error for a rejected custom speaker ONNX pick (Pass 1.7). */
     const val SPEAKER_ONNX_INVALID_MESSAGE = "Select a valid .onnx model file."
 
+    private const val IMPORT_TOO_LARGE_MESSAGE =
+        "Import failed. That model file is too large."
+    private const val IMPORT_NO_SPACE_MESSAGE =
+        "Import failed. Free up space, then pick the file again."
+
     /** Case-insensitive `.onnx` suffix check for custom speaker models. */
     fun isSpeakerOnnxFile(fileName: String): Boolean =
         fileName.trim().endsWith(".onnx", ignoreCase = true)
@@ -77,7 +82,7 @@ object ModelImport {
         header: ByteArray,
     ): String? {
         if (!hasEnoughFreeSpace(declaredSizeBytes, availableBytes)) {
-            return "Import failed. Free up space, then pick the file again."
+            return IMPORT_NO_SPACE_MESSAGE
         }
         val lower = fileName.lowercase()
         return when {
@@ -122,6 +127,22 @@ object ModelImport {
     fun importCapBytes(availableBytes: Long): Long =
         minOf(MAX_IMPORT_BYTES, availableBytes - STORAGE_HEADROOM_BYTES)
 
+    /** Pre-copy capacity check for speaker ONNX and LiteRT-LM imports
+     *  (and shared with the GGUF / whisper precheck): rejects a
+     *  provider-declared size above [MAX_IMPORT_BYTES] or above the
+     *  free space minus [STORAGE_HEADROOM_BYTES], before any target
+     *  file opens. Unknown or negative declared sizes pass — the
+     *  streaming cap in [writeHeaderAndCopy] still bounds the copy.
+     *  Pure — JVM-testable. */
+    fun validateImportCapacity(declaredSizeBytes: Long?, availableBytes: Long): String? {
+        if (declaredSizeBytes == null || declaredSizeBytes < 0L) return null
+        if (declaredSizeBytes > MAX_IMPORT_BYTES) return IMPORT_TOO_LARGE_MESSAGE
+        if (!hasEnoughFreeSpace(declaredSizeBytes, availableBytes)) {
+            return IMPORT_NO_SPACE_MESSAGE
+        }
+        return null
+    }
+
     /** Writes the [readHeader] bytes to [output] FIRST, then copies the
      *  rest of [input] (2026-12-25 review fix: a bare header read before
      *  `copyTo` silently stripped the first 4 bytes of every imported
@@ -154,7 +175,7 @@ object ModelImport {
     }
 
     private fun importTooLarge(): ModelDownloadException =
-        ModelDownloadException("Import failed. That model file is too large.")
+        ModelDownloadException(IMPORT_TOO_LARGE_MESSAGE)
 
     /** Task/kind pairing rules (ADR-0008 §4, refined 2026-12-15):
      *  probed GGUFs serve exactly one slot; legacy unprobed GGUF

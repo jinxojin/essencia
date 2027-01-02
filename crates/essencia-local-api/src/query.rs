@@ -27,7 +27,7 @@ use crate::dto::{
     TrashedCaptureDto,
 };
 use crate::mime;
-use crate::mutate::MutationObserver;
+use crate::mutate::{MAX_TAG_CHARS, MutationObserver, is_valid_timestamp};
 use crate::scopes::LocalApiScopes;
 
 /// Default page size for `list_captures`.
@@ -50,6 +50,8 @@ pub const MAX_COLLECTION_LIMIT: usize = 100;
 pub const DEFAULT_TRASH_LIMIT: usize = 50;
 /// Hard cap for `list_trashed_captures` page size.
 pub const MAX_TRASH_LIMIT: usize = 100;
+/// Hard cap for the `search` query string (`q`, trimmed).
+pub const MAX_SEARCH_QUERY_CHARS: usize = 256;
 
 /// Read-only queries against one workspace, plus the ADR-0106 scope
 /// set and the optional committed-mutation observer.
@@ -185,7 +187,12 @@ impl LocalApiService {
             .limit
             .unwrap_or(DEFAULT_CAPTURE_LIMIT)
             .clamp(1, MAX_CAPTURE_LIMIT);
-        let cursor = query.cursor.and_then(|raw| EntityId::parse(raw).ok());
+        let cursor = match query.cursor {
+            Some(raw) => {
+                Some(EntityId::parse(raw).map_err(|_| ApiError::BadRequest("bad_cursor"))?)
+            }
+            None => None,
+        };
         // Unknown kinds are rejected up front (400) instead of walking
         // the whole DB and returning an empty page.
         let kind = match query.kind {
@@ -197,8 +204,28 @@ impl LocalApiService {
             ),
             None => None,
         };
-        let tag = query.tag.map(|t| t.to_lowercase());
-        let since = query.since.map(str::to_string);
+        let tag = match query.tag {
+            Some(raw) => {
+                if raw.chars().count() > MAX_TAG_CHARS {
+                    return Err(ApiError::BadRequest("tag_too_long"));
+                }
+                let tag = raw.to_lowercase();
+                if tag.chars().count() > MAX_TAG_CHARS {
+                    return Err(ApiError::BadRequest("tag_too_long"));
+                }
+                Some(tag)
+            }
+            None => None,
+        };
+        let since = match query.since {
+            Some(raw) => {
+                if !is_valid_timestamp(raw) {
+                    return Err(ApiError::BadRequest("bad_since"));
+                }
+                Some(raw.to_string())
+            }
+            None => None,
+        };
         // Scan at least 64 rows per DB round-trip so heavily filtered
         // pages do not degenerate into one-row-per-query walks.
         let batch = (limit + 1).max(64);
@@ -296,7 +323,12 @@ impl LocalApiService {
     /// a JSON object, never a bare array.
     pub async fn list_tasks(&self, query: TasksQuery<'_>) -> Result<Vec<TaskDto>, ApiError> {
         let status = query.status.unwrap_or("pending").to_string();
-        let capture_id = query.capture_id.map(str::to_string);
+        let capture_id = match query.capture_id {
+            Some(raw) => {
+                Some(EntityId::parse(raw).map_err(|_| ApiError::BadRequest("bad_capture_id"))?)
+            }
+            None => None,
+        };
         let limit = query
             .limit
             .unwrap_or(DEFAULT_TASK_LIMIT)
@@ -306,10 +338,6 @@ impl LocalApiService {
             workspace
                 .with(|db, _| {
                     let tasks = db.list_tasks(usize::MAX).map_err(|_| ApiError::Internal)?;
-                    let capture_entity = match &capture_id {
-                        Some(raw) => Some(EntityId::parse(raw).map_err(|_| ApiError::NotFound)?),
-                        None => None,
-                    };
                     let filtered = tasks
                         .into_iter()
                         .filter(|task| match status.as_str() {
@@ -318,9 +346,9 @@ impl LocalApiService {
                             "pending" => task.status != TaskStatus::Completed,
                             _ => false,
                         })
-                        .filter(|task| match (&capture_entity, &task.capture_id) {
+                        .filter(|task| match (&capture_id, &task.capture_id) {
                             (Some(want), Some(have)) => want == have,
-                            _ => capture_entity.is_none(),
+                            _ => capture_id.is_none(),
                         })
                         .take(limit)
                         .map(|task| TaskDto::from_task(&task))
@@ -395,8 +423,11 @@ impl LocalApiService {
             .q
             .map(str::trim)
             .filter(|q| !q.is_empty())
-            .ok_or(ApiError::BadRequest("blank_query"))?
-            .to_string();
+            .ok_or(ApiError::BadRequest("blank_query"))?;
+        if q.chars().count() > MAX_SEARCH_QUERY_CHARS {
+            return Err(ApiError::BadRequest("query_too_long"));
+        }
+        let q = q.to_string();
         let scope = query.scope.unwrap_or("all").to_string();
         let limit = query
             .limit

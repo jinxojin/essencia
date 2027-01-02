@@ -912,17 +912,21 @@ class ModelsController(
                         ?.let { throw IllegalArgumentException(it) }
                     val dir = registry.speakerCustomDir().apply { mkdirs() }
                     val availableBytes = ModelsDiskProbe.availableStorageBytes(dir)
-                    if (!hasEnoughFreeSpace(declaredSize, availableBytes)) {
-                        throw ModelDownloadException(
-                            "Import failed. Free up space, then pick the file again.",
-                        )
-                    }
+                    ModelImport.validateImportCapacity(declaredSize, availableBytes)
+                        ?.let { throw ModelDownloadException(it) }
                     val dest = registry.uniqueSpeakerImportFile(displayName)
                     target = dest
                     val input = appContext.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("could not open selected file")
                     input.use { stream ->
-                        dest.outputStream().use { out -> stream.copyTo(out) }
+                        dest.outputStream().use { out ->
+                            ModelImport.writeHeaderAndCopy(
+                                byteArrayOf(),
+                                stream,
+                                out,
+                                maxBytes = ModelImport.importCapBytes(availableBytes),
+                            )
+                        }
                     }
                     if (!dest.isFile || dest.length() <= 0L) {
                         throw IllegalArgumentException(

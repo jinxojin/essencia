@@ -446,16 +446,22 @@ internal class ModelsCustomImportHandler(
                     val litertDir = LiteRtPreset.storageDir(modelsDir)
                     val declaredSize = openableSizeBytes(appContext, uri)
                     val availableBytes = ModelsDiskProbe.availableStorageBytes(litertDir)
-                    if (!hasEnoughFreeSpace(declaredSize, availableBytes)) {
-                        throw ModelDownloadException(
-                            "Not enough free space on this phone for $displayName.",
-                        )
-                    }
+                    ModelImport.validateImportCapacity(declaredSize, availableBytes)
+                        ?.let { throw ModelDownloadException(it) }
                     val dest = LiteRtImport.uniqueImportFile(modelsDir, displayName)
                     target = dest
                     val input = appContext.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("could not open selected file")
-                    input.use { stream -> dest.outputStream().use { out -> stream.copyTo(out) } }
+                    input.use { stream ->
+                        dest.outputStream().use { out ->
+                            ModelImport.writeHeaderAndCopy(
+                                byteArrayOf(),
+                                stream,
+                                out,
+                                maxBytes = ModelImport.importCapBytes(availableBytes),
+                            )
+                        }
+                    }
                     LiteRtImportedModel(
                         fileName = dest.name,
                         displayName = dest.name.substringBeforeLast('.', dest.name),

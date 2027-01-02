@@ -715,6 +715,177 @@ async fn search_requires_q_and_honors_scope() {
     server.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn input_caps_reject_overlong_strings_on_both_surfaces() {
+    let ws = workspace();
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        all_scopes(),
+        None,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // REST mutation caps: overlong tag, link title/domain, due_label.
+    let overlong_tag = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({"title": "note", "tags": ["a".repeat(65)]}),
+    )
+    .await;
+    assert_eq!(overlong_tag.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&overlong_tag)["message"],
+        "each tag must be at most 64 characters"
+    );
+
+    let long_link_title = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({
+            "title": "note",
+            "links": [{"url": "https://example.com", "title": "t".repeat(501)}],
+        }),
+    )
+    .await;
+    assert_eq!(long_link_title.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&long_link_title)["message"],
+        "link title must be at most 500 characters"
+    );
+
+    let long_link_domain = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({
+            "title": "note",
+            "links": [{"url": "https://example.com", "domain": "d".repeat(254)}],
+        }),
+    )
+    .await;
+    assert_eq!(long_link_domain.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&long_link_domain)["message"],
+        "link domain must be at most 253 characters"
+    );
+
+    let long_due_label = json_request(
+        addr,
+        Method::POST,
+        "/v1/tasks",
+        json!({"title": "task", "due_label": "x".repeat(121)}),
+    )
+    .await;
+    assert_eq!(long_due_label.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&long_due_label)["message"],
+        "due_label must be at most 120 characters"
+    );
+
+    // A valid task can be patched, and an overlong due_label patch is refused.
+    let created_task = json_request(
+        addr,
+        Method::POST,
+        "/v1/tasks",
+        json!({"title": "task", "due_label": "Today"}),
+    )
+    .await;
+    assert_eq!(created_task.status(), StatusCode::CREATED);
+    let task_id = body_json(&created_task)["id"].as_str().unwrap().to_string();
+    let patched = json_request(
+        addr,
+        Method::PATCH,
+        &format!("/v1/tasks/{task_id}"),
+        json!({"due_label": "x".repeat(121)}),
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&patched)["message"],
+        "due_label must be at most 120 characters"
+    );
+
+    // REST read caps: tag filter, since timestamp, search query length.
+    let long_tag_filter = get(addr, &format!("/v1/captures?tag={}", "a".repeat(65))).await;
+    assert_eq!(long_tag_filter.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&long_tag_filter)["message"],
+        "each tag must be at most 64 characters"
+    );
+    let bad_since = get(addr, "/v1/captures?since=not-a-timestamp").await;
+    assert_eq!(bad_since.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&bad_since)["message"],
+        "since must be YYYY-MM-DDTHH:MM:SS"
+    );
+    let long_query = get(addr, &format!("/v1/search?q={}", "q".repeat(257))).await;
+    assert_eq!(long_query.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&long_query)["message"],
+        "query parameter 'q' must be at most 256 characters"
+    );
+
+    // MCP shares the same service-level validation and returns isError
+    // with the same deliberate message.
+    let (_, mcp_tag) = tool_call(
+        addr,
+        None,
+        "create_capture",
+        json!({"title": "note", "tags": ["a".repeat(65)]}),
+    )
+    .await;
+    assert_eq!(mcp_tag["result"]["isError"], true);
+    assert_eq!(
+        mcp_tag["result"]["structuredContent"]["message"],
+        "each tag must be at most 64 characters"
+    );
+    let (_, mcp_due_label) = tool_call(
+        addr,
+        None,
+        "create_task",
+        json!({"title": "task", "due_label": "x".repeat(121)}),
+    )
+    .await;
+    assert_eq!(mcp_due_label["result"]["isError"], true);
+    assert_eq!(
+        mcp_due_label["result"]["structuredContent"]["message"],
+        "due_label must be at most 120 characters"
+    );
+    let (_, mcp_tag_filter) =
+        tool_call(addr, None, "list_captures", json!({"tag": "a".repeat(65)})).await;
+    assert_eq!(mcp_tag_filter["result"]["isError"], true);
+    assert_eq!(
+        mcp_tag_filter["result"]["structuredContent"]["message"],
+        "each tag must be at most 64 characters"
+    );
+    let (_, mcp_since) = tool_call(
+        addr,
+        None,
+        "list_captures",
+        json!({"since": "not-a-timestamp"}),
+    )
+    .await;
+    assert_eq!(mcp_since["result"]["isError"], true);
+    assert_eq!(
+        mcp_since["result"]["structuredContent"]["message"],
+        "since must be YYYY-MM-DDTHH:MM:SS"
+    );
+    let (_, mcp_query) = tool_call(addr, None, "search", json!({"q": "q".repeat(257)})).await;
+    assert_eq!(mcp_query["result"]["isError"], true);
+    assert_eq!(
+        mcp_query["result"]["structuredContent"]["message"],
+        "query parameter 'q' must be at most 256 characters"
+    );
+
+    server.shutdown().await.unwrap();
+}
+
 // ---------------------------------------------------------------------
 // Blobs
 // ---------------------------------------------------------------------

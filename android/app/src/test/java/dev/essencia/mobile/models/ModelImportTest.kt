@@ -555,6 +555,65 @@ class ModelImportTest {
     }
 
     @Test
+    fun importCapacityRejectsDeclaredSizeOverBackstopOrFreeSpace() {
+        // Unknown/negative declared sizes pass: the stream cap still bounds.
+        assertNull(ModelImport.validateImportCapacity(null, 0L))
+        assertNull(ModelImport.validateImportCapacity(-1L, 0L))
+        // Fits free space minus headroom: allowed.
+        assertNull(
+            ModelImport.validateImportCapacity(
+                500L,
+                500L + STORAGE_HEADROOM_BYTES,
+            ),
+        )
+        // Above the multi-gigabyte backstop is refused even with plenty free.
+        val overBackstop = ModelImport.validateImportCapacity(
+            ModelImport.MAX_IMPORT_BYTES + 1L,
+            ModelImport.MAX_IMPORT_BYTES * 4L,
+        )
+        assertEquals("Import failed. That model file is too large.", overBackstop)
+        // Inside the backstop but over free space minus headroom.
+        val noSpace = ModelImport.validateImportCapacity(
+            1_000L,
+            1_000L + STORAGE_HEADROOM_BYTES - 1L,
+        )
+        assertNotNull(noSpace)
+        assertTrue(noSpace!!.contains("Free up space"))
+        // Exactly at free space minus headroom passes.
+        assertNull(
+            ModelImport.validateImportCapacity(
+                1_000L,
+                1_000L + STORAGE_HEADROOM_BYTES,
+            ),
+        )
+    }
+
+    @Test
+    fun emptyHeaderCappedCopyRejectsOversizeSpeakerOrLitertPick() {
+        val payload = ByteArray(100) { (it % 251).toByte() }
+        val out = ByteArrayOutputStream()
+        val failure = org.junit.Assert.assertThrows(ModelDownloadException::class.java) {
+            ModelImport.writeHeaderAndCopy(
+                byteArrayOf(),
+                ByteArrayInputStream(payload),
+                out,
+                maxBytes = 64,
+            )
+        }
+        assertTrue(failure.message!!.contains("too large"))
+        assertTrue("the oversize chunk must never be written", out.size() <= 64)
+        // Exactly at the cap passes byte-for-byte.
+        val exactOut = ByteArrayOutputStream()
+        ModelImport.writeHeaderAndCopy(
+            byteArrayOf(),
+            ByteArrayInputStream(payload.copyOf(64)),
+            exactOut,
+            maxBytes = 64,
+        )
+        assertArrayEquals(payload.copyOf(64), exactOut.toByteArray())
+    }
+
+    @Test
     fun speakerOnnxValidationRejectsNonOnnxAndEmptyPicks() {
         assertTrue(ModelImport.isSpeakerOnnxFile("seg.onnx"))
         assertTrue(ModelImport.isSpeakerOnnxFile("EMB.ONNX"))
