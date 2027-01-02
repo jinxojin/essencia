@@ -150,14 +150,16 @@ internal fun isSameAsInstalled(release: ReleaseInfo, installedDigest: String?): 
     return assetDigest == installedDigest.lowercase()
 }
 
-/** arm64 APK asset preferred, else the first `.apk` asset. */
+/** arm64 APK asset preferred, else the first `.apk` asset (case-insensitive). */
 internal fun pickApkAsset(assets: List<ReleaseAsset>): ReleaseAsset? =
-    assets.firstOrNull { it.name.endsWith(".apk") && it.name.contains("arm64") }
-        ?: assets.firstOrNull { it.name.endsWith(".apk") }
+    assets.firstOrNull {
+        it.name.endsWith(".apk", ignoreCase = true) &&
+            it.name.contains("arm64", ignoreCase = true)
+    } ?: assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
 
-/** The `.sha256` sidecar asset, when published alongside. */
+/** The `.sha256` sidecar asset (case-insensitive), when published alongside. */
 internal fun pickChecksumAsset(assets: List<ReleaseAsset>): ReleaseAsset? =
-    assets.firstOrNull { it.name.endsWith(".sha256") }
+    assets.firstOrNull { it.name.endsWith(".sha256", ignoreCase = true) }
 
 /**
  * Expected SHA-256 (lowercase hex) for [asset]: its API `digest`
@@ -231,7 +233,7 @@ internal fun newestRelease(candidates: List<ReleaseInfo?>): ReleaseInfo? =
     candidates.filterNotNull().maxByOrNull { it.publishedAtEpochMs }
 
 private fun JSONObject.optNonBlankString(key: String): String? =
-    if (isNull(key)) null else optString(key, "").takeIf { it.isNotBlank() }
+    if (isNull(key)) null else optString(key, "").trim().takeIf { it.isNotEmpty() }
 
 internal fun parseReleaseObject(obj: JSONObject?): ReleaseInfo? {
     if (obj == null) return null
@@ -258,6 +260,7 @@ internal fun parseAssetObject(obj: JSONObject?): ReleaseAsset? {
     val digest = obj.optNonBlankString("digest")
         ?.takeIf { it.startsWith("sha256:", ignoreCase = true) }
         ?.substringAfter(':')
+        ?.trim()
         ?.takeIf { Regex("""^[0-9a-fA-F]{64}$""").matches(it) }
     return ReleaseAsset(name, url, size, digest)
 }

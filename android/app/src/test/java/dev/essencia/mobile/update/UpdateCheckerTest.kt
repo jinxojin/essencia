@@ -435,4 +435,71 @@ class UpdateCheckerTest {
         assertTrue(isSameAsInstalled(info, hex))
     }
 
+    @Test
+    fun parseTrimsFieldsAndRejectsWhitespaceOnlyValues() {
+        val hex = "b".repeat(64)
+        val json = """
+            [
+              {
+                "tag_name": "  v0.8.1  ",
+                "published_at": " 2027-01-02T10:00:00Z ",
+                "assets": [
+                  {
+                    "name": "  essencia-0.8.1-ARM64.APK  ",
+                    "size": 123,
+                    "digest": "  SHA256: $hex  ",
+                    "browser_download_url": "  https://github.com/jinxojin/essencia/releases/download/v0.8.1/essencia-0.8.1-ARM64.APK  "
+                  },
+                  {
+                    "name": "essencia-0.8.1.APK.SHA256",
+                    "size": 65,
+                    "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/v0.8.1/essencia-0.8.1.APK.SHA256"
+                  },
+                  {
+                    "name": "   ",
+                    "size": 10,
+                    "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/v0.8.1/bad.apk"
+                  },
+                  {
+                    "name": "bad-url.apk",
+                    "size": 10,
+                    "browser_download_url": "   "
+                  }
+                ]
+              },
+              {
+                "tag_name": "   ",
+                "published_at": "2027-01-03T10:00:00Z",
+                "assets": [
+                  {
+                    "name": "ignored.apk",
+                    "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/v0.9.0/ignored.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val info = parseNewestRelease(json)!!
+        assertEquals("v0.8.1", info.tagName)
+        assertEquals(2, info.assets.size)
+        assertEquals("essencia-0.8.1-ARM64.APK", info.assets[0].name)
+        assertEquals(
+            "https://github.com/jinxojin/essencia/releases/download/v0.8.1/essencia-0.8.1-ARM64.APK",
+            info.assets[0].url,
+        )
+        assertEquals(hex, info.assets[0].digestSha256)
+        assertEquals("essencia-0.8.1-ARM64.APK", pickApkAsset(info.assets)?.name)
+        assertEquals("essencia-0.8.1.APK.SHA256", pickChecksumAsset(info.assets)?.name)
+    }
+
+    @Test
+    fun pickApkAssetMatchesCaseInsensitivelyAndPrefersArm64() {
+        val universal = ReleaseAsset("Essencia-Universal.APK", "https://example.com/u.apk", 1L, null)
+        val arm64 = ReleaseAsset("Essencia-ARM64-v8a.Apk", "https://example.com/a.apk", 1L, null)
+        assertEquals(arm64, pickApkAsset(listOf(universal, arm64)))
+        assertEquals(universal, pickApkAsset(listOf(universal)))
+        val checksum = ReleaseAsset("Essencia.SHA256", "https://example.com/c.sha256", 1L, null)
+        assertEquals(checksum, pickChecksumAsset(listOf(universal, checksum)))
+    }
+
 }

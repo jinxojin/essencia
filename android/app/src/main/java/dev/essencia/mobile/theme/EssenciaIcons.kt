@@ -178,8 +178,5 @@ object EssenciaIcons {
      *  activities use — for non-Composable sites (notifications, plain
      *  views) that have no composition to read from. */
     fun savedIconPack(context: Context): EssenciaIconPack =
-        EssenciaIconPack.fromPref(
-            context.getSharedPreferences("essencia_theme", Context.MODE_PRIVATE)
-                .getString("icon_pack", null),
-        )
+        ThemePrefs.loadIconPack(context)
 }

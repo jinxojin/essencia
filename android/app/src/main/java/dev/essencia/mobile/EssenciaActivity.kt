@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.toArgb
 import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.ThemeMode
+import dev.essencia.mobile.theme.ThemePrefs
 import dev.essencia.mobile.theme.toColorPalette
 
 class EssenciaActivity : ComponentActivity() {
@@ -101,7 +103,7 @@ class EssenciaActivity : ComponentActivity() {
     private val meetingSeedWavState = mutableStateOf<String?>(null)
 
     /** Theme preference (Settings > Appearance): system/light/dark + extra dark. */
-    private val themeModeState = mutableStateOf("system")
+    private val themeModeState = mutableStateOf(ThemeMode.System)
     private val extraDarkState = mutableStateOf(false)
     private val iconPackState = mutableStateOf(EssenciaIconPack.Classic)
 
@@ -113,32 +115,20 @@ class EssenciaActivity : ComponentActivity() {
         // the floating bottom dock overlays the scaffold pinned to the
         // bottom and deliberately does not rise with the keyboard.
         enableEdgeToEdge()
-        val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
-        themeModeState.value = themePrefs.getString("theme_mode", "system") ?: "system"
-        extraDarkState.value = themePrefs.getBoolean("extra_dark", false)
-        iconPackState.value = EssenciaIconPack.fromPref(themePrefs.getString("icon_pack", null))
+        themeModeState.value = ThemePrefs.loadThemeMode(this)
+        extraDarkState.value = ThemePrefs.loadExtraDark(this)
+        iconPackState.value = ThemePrefs.loadIconPack(this)
         // Launch flash fix (2026-12-15): paint the window with the
         // resolved palette canvas before the first frame so dark
         // palettes never flash the starting window's white. Mirrors
         // the composition palette resolution below (theme prefs +
         // system night); values-night covers the splash itself.
-        val startSystemDark =
-            (resources.configuration.uiMode and
-                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val startPalette = when (themeModeState.value) {
-            "light" -> EssenciaPalette.Light
-            "dark" -> if (extraDarkState.value) {
-                EssenciaPalette.ExtraDark
-            } else {
-                EssenciaPalette.Dark
-            }
-            else -> if (startSystemDark) {
-                if (extraDarkState.value) EssenciaPalette.ExtraDark else EssenciaPalette.Dark
-            } else {
-                EssenciaPalette.Light
-            }
-        }
+        val startSystemDark = ThemePrefs.isSystemDark(this)
+        val startPalette = ThemePrefs.resolvePalette(
+            mode = themeModeState.value,
+            extraDark = extraDarkState.value,
+            systemDark = startSystemDark,
+        )
         window.setBackgroundDrawable(
             android.graphics.drawable.ColorDrawable(
                 startPalette.toColorPalette().background.toArgb(),
@@ -166,23 +156,11 @@ class EssenciaActivity : ComponentActivity() {
         }
         setContent {
             val systemDark = isSystemInDarkTheme()
-            val palette = when (themeModeState.value) {
-                "light" -> EssenciaPalette.Light
-                "dark" -> if (extraDarkState.value) {
-                    EssenciaPalette.ExtraDark
-                } else {
-                    EssenciaPalette.Dark
-                }
-                else -> if (systemDark) {
-                    if (extraDarkState.value) {
-                        EssenciaPalette.ExtraDark
-                    } else {
-                        EssenciaPalette.Dark
-                    }
-                } else {
-                    EssenciaPalette.Light
-                }
-            }
+            val palette = ThemePrefs.resolvePalette(
+                mode = themeModeState.value,
+                extraDark = extraDarkState.value,
+                systemDark = systemDark,
+            )
             // Bar icon appearance follows the resolved palette, not
             // the system night mode (ADR-0080): enableEdgeToEdge()
             // defaults to the system setting, which left white icons
@@ -220,23 +198,16 @@ class EssenciaActivity : ComponentActivity() {
                         extraDark = extraDarkState.value,
                         onThemeModeChange = { mode ->
                             themeModeState.value = mode
-                            // apply(), not commit(): theme taps must
-                            // not block the main thread on disk I/O.
-                            themePrefs.edit().putString("theme_mode", mode).apply()
+                            ThemePrefs.saveThemeMode(this@EssenciaActivity, mode)
                         },
                         onExtraDarkChange = { enabled ->
                             extraDarkState.value = enabled
-                            themePrefs.edit().putBoolean("extra_dark", enabled).apply()
+                            ThemePrefs.saveExtraDark(this@EssenciaActivity, enabled)
                         },
                         iconPack = iconPackState.value,
                         onIconPackChange = { pack ->
                             iconPackState.value = pack
-                            // commit(), not apply(): the widget refreshers
-                            // below read the pack back through
-                            // EssenciaIcons.savedIconPack, so the write has
-                            // to land before they re-render (a posted apply
-                            // would let a widget draw the previous pack).
-                            themePrefs.edit().putString("icon_pack", pack.prefValue).commit()
+                            ThemePrefs.saveIconPack(this@EssenciaActivity, pack)
                             // Icon-pack switch (2026-12-24 audit): a posted
                             // notification keeps the glyph it was built
                             // with — re-post the capture notification only

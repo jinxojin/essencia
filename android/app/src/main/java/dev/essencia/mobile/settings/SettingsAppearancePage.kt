@@ -43,11 +43,12 @@ import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.ThemeMode
 
 @Composable
 internal fun SettingsAppearancePage(
-    themeMode: String,
-    onThemeModeChange: (String) -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
     iconPack: EssenciaIconPack,
@@ -57,9 +58,9 @@ internal fun SettingsAppearancePage(
 ) {
     val colors = EssenciaTheme.colors
     val haptics = rememberEssenciaHaptics()
-    val themeKeys = listOf("system", "light", "dark")
-    val themeLabels = listOf("System", "Light", "Dark")
-    val selectedThemeIndex = themeKeys.indexOf(themeMode).coerceAtLeast(0)
+    val themeModes = ThemeMode.entries
+    val themeLabels = themeModes.map { it.label }
+    val selectedThemeIndex = themeModes.indexOf(themeMode).coerceAtLeast(0)
     val iconPacks = EssenciaIconPack.entries
     val selectedPackIndex = iconPacks.indexOf(iconPack).coerceAtLeast(0)
     val tileShape = RoundedCornerShape(10.dp)
@@ -70,15 +71,15 @@ internal fun SettingsAppearancePage(
                 title = "Style",
                 options = themeLabels,
                 selectedIndex = selectedThemeIndex,
-                onSelect = { onThemeModeChange(themeKeys[it]) },
+                onSelect = { onThemeModeChange(themeModes[it]) },
             )
             EssenciaDivider()
             AdwSwitchRow(
                 title = "Extra dark",
                 subtitle = "Pure black on OLED.",
                 checked = extraDark,
-                enabled = themeMode == "dark" ||
-                    (themeMode == "system" && isSystemInDarkTheme()),
+                enabled = themeMode == ThemeMode.Dark ||
+                    (themeMode == ThemeMode.System && isSystemInDarkTheme()),
                 onCheckedChange = onExtraDarkChange,
             )
         }

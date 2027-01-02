@@ -96,6 +96,7 @@ import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.ThemeMode
 import dev.essencia.mobile.trash.TrashScreen
 import uniffi.essencia_mobile.hasTemporalHint
 import uniffi.essencia_mobile.unloadEmbeddingEngine
@@ -138,9 +139,9 @@ internal fun EssenciaScaffoldScreen(
       *  never be fooled by the scaffold's later consumption of the
       *  payload states above. */
     launchCapturePayload: Boolean,
-    themeMode: String,
+    themeMode: ThemeMode,
     extraDark: Boolean,
-    onThemeModeChange: (String) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onExtraDarkChange: (Boolean) -> Unit,
     iconPack: EssenciaIconPack,
     onIconPackChange: (EssenciaIconPack) -> Unit,

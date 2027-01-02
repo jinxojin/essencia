@@ -49,6 +49,7 @@ import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,8 +85,8 @@ fun SettingsScreen(
     // Vault-key recovery/rotation (ADR-0110 §6.3): scaffold-owned
     // operations for the Settings > Sync "Vault key" group.
     vaultActions: VaultKeyActions? = null,
-    themeMode: String,
-    onThemeModeChange: (String) -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
     iconPack: EssenciaIconPack,
@@ -200,11 +201,7 @@ fun SettingsScreen(
                     localApiStatus.running,
                 ) {
                     mapOf(
-                        SettingsPage.Appearance to when (themeMode) {
-                            "light" -> "Light"
-                            "dark" -> "Dark"
-                            else -> "System"
-                        },
+                        SettingsPage.Appearance to themeMode.label,
                         SettingsPage.LocalModels to if (autoProcess) "Auto" else "Manual",
                         SettingsPage.Capture to if (accessibilityOn) "On" else "Off",
                         // Single clean value (2026-12-31 settings cleanup):

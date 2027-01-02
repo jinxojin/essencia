@@ -1,6 +1,9 @@
 package dev.essencia.mobile
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 
@@ -26,45 +29,174 @@ class ArchitectureRulesTest {
         return null
     }
 
-    private fun scan(needle: String, skipFileName: String? = null): List<String> {
-        val root = locateSourcesDir()
-            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+    private fun relativeSourcePath(root: File, file: File): String =
+        file.relativeTo(root).invariantSeparatorsPath
+
+    private fun verifySkipPathsExist(root: File, skipPaths: Set<String>) {
+        val missing = skipPaths.filterNot { File(root, it).isFile }.sorted()
+        assertTrue(
+            "Allowlisted source path(s) do not exist under ${root.path}: $missing",
+            missing.isEmpty(),
+        )
+    }
+
+    /**
+     * Strips `//` line comments and `/* ... */` block comments outside
+     * Kotlin string/char literals while preserving every `\n` so match
+     * offsets map 1-to-1 back to source line numbers.
+     */
+    private fun stripKotlinComments(text: String): String {
+        val out = StringBuilder(text.length)
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            val c = text[i]
+            val next = if (i + 1 < n) text[i + 1] else '\u0000'
+            when {
+                // Triple-quoted raw string.
+                c == '"' && next == '"' && i + 2 < n && text[i + 2] == '"' -> {
+                    out.append("\"\"\"")
+                    i += 3
+                    while (i < n) {
+                        if (text[i] == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"') {
+                            out.append("\"\"\"")
+                            i += 3
+                            break
+                        }
+                        out.append(text[i])
+                        i++
+                    }
+                }
+                // Standard double-quoted string literal (protects "https://...").
+                c == '"' -> {
+                    out.append(c)
+                    i++
+                    while (i < n) {
+                        val ch = text[i]
+                        out.append(ch)
+                        i++
+                        if (ch == '\\' && i < n) {
+                            out.append(text[i])
+                            i++
+                        } else if (ch == '"') {
+                            break
+                        }
+                    }
+                }
+                // Char literal.
+                c == '\'' -> {
+                    out.append(c)
+                    i++
+                    while (i < n) {
+                        val ch = text[i]
+                        out.append(ch)
+                        i++
+                        if (ch == '\\' && i < n) {
+                            out.append(text[i])
+                            i++
+                        } else if (ch == '\'') {
+                            break
+                        }
+                    }
+                }
+                // Single-line comment.
+                c == '/' && next == '/' -> {
+                    i += 2
+                    while (i < n && text[i] != '\n') {
+                        i++
+                    }
+                }
+                // Block comment (preserve newlines for accurate line numbers).
+                c == '/' && next == '*' -> {
+                    i += 2
+                    while (i < n) {
+                        if (text[i] == '*' && i + 1 < n && text[i + 1] == '/') {
+                            i += 2
+                            break
+                        }
+                        if (text[i] == '\n') out.append('\n')
+                        i++
+                    }
+                }
+                else -> {
+                    out.append(c)
+                    i++
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    private fun lineNumberAt(text: String, offset: Int): Int =
+        text.substring(0, offset.coerceIn(0, text.length)).count { it == '\n' } + 1
+
+    private fun snippetAt(text: String, offset: Int): String {
+        val lineStart = text.lastIndexOf('\n', (offset - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', offset).let { if (it < 0) text.length else it }
+        return text.substring(lineStart, lineEnd).trim()
+    }
+
+    private fun scanTextForNeedles(
+        files: Map<String, String>,
+        needles: List<String>,
+        skipPaths: Set<String> = emptySet(),
+    ): List<String> {
         val violations = mutableListOf<String>()
-        root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .filter { it.name != skipFileName }
-            .forEach { file ->
-                file.readLines().forEachIndexed { index, line ->
-                    if (line.contains(needle)) {
-                        violations += "${file.path}:${index + 1}: ${line.trim()}"
+        files.entries
+            .filter { (relPath, _) -> relPath !in skipPaths }
+            .sortedBy { it.key }
+            .forEach { (relPath, raw) ->
+                val code = stripKotlinComments(raw)
+                needles.forEach { needle ->
+                    var start = code.indexOf(needle)
+                    while (start >= 0) {
+                        val lineNo = lineNumberAt(code, start)
+                        violations += "$relPath:$lineNo: ${snippetAt(code, start)} (matched $needle)"
+                        start = code.indexOf(needle, start + needle.length)
                     }
                 }
             }
         return violations
     }
 
-    /** Multi-needle / multi-skip scan for the Compose token guards:
-     *  reports `path:line: trimmedLine (matched needle)` per hit. */
-    private fun scanExcluding(needles: List<String>, skipFileNames: Set<String>): List<String> {
-        val root = locateSourcesDir()
-            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+    private fun scanTextForRegex(
+        files: Map<String, String>,
+        regex: Regex,
+        skipPaths: Set<String> = emptySet(),
+    ): List<String> {
         val violations = mutableListOf<String>()
-        root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .filter { it.name !in skipFileNames }
-            .forEach { file ->
-                file.readLines().forEachIndexed { index, line ->
-                    needles.filter { line.contains(it) }.forEach { needle ->
-                        violations += "${file.path}:${index + 1}: ${line.trim()} (matched $needle)"
-                    }
+        files.entries
+            .filter { (relPath, _) -> relPath !in skipPaths }
+            .sortedBy { it.key }
+            .forEach { (relPath, raw) ->
+                val code = stripKotlinComments(raw)
+                regex.findAll(code).forEach { match ->
+                    val lineNo = lineNumberAt(code, match.range.first)
+                    violations += "$relPath:$lineNo: ${snippetAt(code, match.range.first)}"
                 }
             }
         return violations
+    }
+
+    private fun loadKotlinSources(root: File): Map<String, String> =
+        root.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .associate { relativeSourcePath(root, it) to it.readText() }
+
+    private fun scan(needle: String, skipPaths: Set<String> = emptySet()): List<String> =
+        scanExcluding(listOf(needle), skipPaths)
+
+    /** Whole-file, comment-stripped, path-allowlisted multi-needle scan. */
+    private fun scanExcluding(needles: List<String>, skipPaths: Set<String>): List<String> {
+        val root = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        verifySkipPathsExist(root, skipPaths)
+        return scanTextForNeedles(loadKotlinSources(root), needles, skipPaths)
     }
 
     @Test
     fun noDirectLitePackChecksOutsideRegistry() {
-        val violations = scan("isPackActive(\"lite\")", skipFileName = "ModelRegistry.kt")
+        val violations = scan("isPackActive(\"lite\")", skipPaths = setOf("models/ModelRegistry.kt"))
         assertTrue(
             "Lite reasoning gate must go through ModelRegistry.isReasoningAllowed():\n" +
                 violations.joinToString("\n"),
@@ -89,14 +221,16 @@ class ArchitectureRulesTest {
         // the main thread. The drain now runs on its own worker.
         val sourcesDir = locateSourcesDir()
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
-        val processor = sourcesDir.walkTopDown()
-            .first { it.isFile && it.name == "CaptureProcessor.kt" }
-        val lines = processor.readLines()
-        val violations = lines.indices
-            .filter { lines[it].contains("runBlocking") }
-            .joinToString("\n") { "${processor.path}:${it + 1}: ${lines[it].trim()}" }
+        val processorFiles = File(sourcesDir, "home")
+            .listFiles { file -> file.isFile && file.name.startsWith("CaptureProcessor") && file.extension == "kt" }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        assertTrue("expected home/CaptureProcessor*.kt files", processorFiles.isNotEmpty())
+        val sources = processorFiles.associate { relativeSourcePath(sourcesDir, it) to it.readText() }
+        val violations = scanTextForNeedles(sources, listOf("runBlocking"))
         assertTrue(
-            "CaptureProcessor must never runBlocking-bridge blocking store reads:\n$violations",
+            "CaptureProcessor must never runBlocking-bridge blocking store reads:\n" +
+                violations.joinToString("\n"),
             violations.isEmpty(),
         )
     }
@@ -272,7 +406,10 @@ class ArchitectureRulesTest {
         // Design-system rule (docs/DESIGN_SYSTEM.md): zero Color(0x...)
         // outside theme/Tokens.kt / theme/GeneratedTokens.kt, which are
         // generated from the desktop TOKENS.toml via scripts/gen_tokens.py.
-        val violations = scanExcluding(listOf("Color(0x"), setOf("Tokens.kt", "GeneratedTokens.kt"))
+        val violations = scanExcluding(
+            listOf("Color(0x"),
+            setOf("theme/Tokens.kt", "theme/GeneratedTokens.kt"),
+        )
         assertTrue(
             "Color(0x...) hex literals must live only in theme/Tokens.kt and theme/GeneratedTokens.kt:\n" +
                 violations.joinToString("\n"),
@@ -319,10 +456,10 @@ class ArchitectureRulesTest {
         val violations = scanExcluding(
             listOf("R.drawable.ic_"),
             setOf(
-                "EssenciaIcons.kt",
-                "AppIconManager.kt",
-                "EssenciaTileService.kt",
-                "MeetingTileService.kt",
+                "theme/EssenciaIcons.kt",
+                "settings/AppIconManager.kt",
+                "capture/EssenciaTileService.kt",
+                "capture/MeetingTileService.kt",
             ),
         )
         assertTrue(
@@ -333,33 +470,14 @@ class ArchitectureRulesTest {
         )
     }
 
-    private fun stripLineComments(text: String): String =
-        text.lineSequence()
-            .map { line ->
-                val idx = line.indexOf("//")
-                if (idx >= 0) line.substring(0, idx) else line
-            }
-            .joinToString("\n")
-
     private fun scanRegexExcluding(
         regex: Regex,
-        skipFileNames: Set<String> = emptySet(),
+        skipPaths: Set<String> = emptySet(),
     ): List<String> {
         val root = locateSourcesDir()
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
-        val violations = mutableListOf<String>()
-        root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .filter { it.name !in skipFileNames }
-            .forEach { file ->
-                file.readLines().forEachIndexed { index, line ->
-                    val code = line.substringBefore("//")
-                    if (regex.containsMatchIn(code)) {
-                        violations += "${file.path}:${index + 1}: ${line.trim()}"
-                    }
-                }
-            }
-        return violations
+        verifySkipPathsExist(root, skipPaths)
+        return scanTextForRegex(loadKotlinSources(root), regex, skipPaths)
     }
 
     @Test
@@ -374,7 +492,7 @@ class ArchitectureRulesTest {
 
     @Test
     fun noLegacyEssenciaButtonOutsideAllowlist() {
-        val allowlist = setOf("Controls.kt", "ComposerContent.kt")
+        val allowlist = setOf("components/Controls.kt", "capture/ComposerContent.kt")
         val violations = scanRegexExcluding(Regex("""\bEssenciaButton\s*[({]"""), allowlist)
         assertTrue(
             "EssenciaButton is retired outside Controls.kt and pill ComposerContent.kt; use AdwButton:\n" +
@@ -386,15 +504,15 @@ class ArchitectureRulesTest {
     @Test
     fun noInlineEssenciaBannerOutsideAllowlist() {
         val allowlist = setOf(
-            "Feedback.kt",
+            "components/Feedback.kt",
             "ScaffoldScreen.kt",
             "ScaffoldBanners.kt",
-            "TapeRecorderSheet.kt",
-            "LocalModelsPickerSheets.kt",
-            "SettingsLocalModelsPage.kt",
-            "CaptureInspector.kt",
-            "VaultKeyBackup.kt",
-            "CustomEndpointForm.kt",
+            "capture/TapeRecorderSheet.kt",
+            "settings/LocalModelsPickerSheets.kt",
+            "settings/SettingsLocalModelsPage.kt",
+            "library/CaptureInspector.kt",
+            "settings/VaultKeyBackup.kt",
+            "settings/CustomEndpointForm.kt",
         )
         val violations = scanRegexExcluding(Regex("""\bEssenciaBanner\s*[({]"""), allowlist)
         assertTrue(
@@ -404,43 +522,43 @@ class ArchitectureRulesTest {
         )
 
         val modalFiles = setOf(
-            "TapeRecorderSheet.kt",
-            "LocalModelsPickerSheets.kt",
-            "SettingsLocalModelsPage.kt",
-            "CaptureInspector.kt",
-            "VaultKeyBackup.kt",
-            "CustomEndpointForm.kt",
+            "capture/TapeRecorderSheet.kt",
+            "settings/LocalModelsPickerSheets.kt",
+            "settings/SettingsLocalModelsPage.kt",
+            "library/CaptureInspector.kt",
+            "settings/VaultKeyBackup.kt",
+            "settings/CustomEndpointForm.kt",
         )
         val root = locateSourcesDir()
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        verifySkipPathsExist(root, modalFiles)
         val missingDismiss = mutableListOf<String>()
         val callPattern = Regex("""\bEssenciaBanner\s*\(""")
-        root.walkTopDown()
-            .filter { it.isFile && it.name in modalFiles }
-            .forEach { file ->
-                val text = stripLineComments(file.readText())
-                callPattern.findAll(text).forEach { match ->
-                    var depth = 0
-                    var end = match.range.last
-                    for (i in match.range.last until text.length) {
-                        when (text[i]) {
-                            '(' -> depth++
-                            ')' -> {
-                                depth--
-                                if (depth == 0) {
-                                    end = i
-                                    break
-                                }
+        modalFiles.sorted().forEach { relPath ->
+            val file = File(root, relPath)
+            val text = stripKotlinComments(file.readText())
+            callPattern.findAll(text).forEach { match ->
+                var depth = 0
+                var end = match.range.last
+                for (i in match.range.last until text.length) {
+                    when (text[i]) {
+                        '(' -> depth++
+                        ')' -> {
+                            depth--
+                            if (depth == 0) {
+                                end = i
+                                break
                             }
                         }
                     }
-                    val callArgs = text.substring(match.range.first, end + 1)
-                    if (!callArgs.contains("onDismiss")) {
-                        val lineNo = text.substring(0, match.range.first).count { it == '\n' } + 1
-                        missingDismiss += "${file.path}:$lineNo: EssenciaBanner call missing onDismiss"
-                    }
+                }
+                val callArgs = text.substring(match.range.first, end + 1)
+                if (!callArgs.contains("onDismiss")) {
+                    val lineNo = lineNumberAt(text, match.range.first)
+                    missingDismiss += "$relPath:$lineNo: EssenciaBanner call missing onDismiss"
                 }
             }
+        }
         assertTrue(
             "Every modal-trapped EssenciaBanner must pass onDismiss:\n" +
                 missingDismiss.joinToString("\n"),
@@ -454,17 +572,15 @@ class ArchitectureRulesTest {
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
         val pattern = Regex("""Arrangement\.spacedBy\([^)]{0,160}Alignment\.End""")
         val violations = mutableListOf<String>()
-        root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .forEach { file ->
-                val text = stripLineComments(file.readText())
-                if (text.contains("EssenciaModalSheet")) {
-                    pattern.findAll(text).forEach { match ->
-                        val lineNo = text.substring(0, match.range.first).count { it == '\n' } + 1
-                        violations += "${file.path}:$lineNo: ${match.value}"
-                    }
+        loadKotlinSources(root).entries.sortedBy { it.key }.forEach { (relPath, raw) ->
+            val text = stripKotlinComments(raw)
+            if (text.contains("EssenciaModalSheet")) {
+                pattern.findAll(text).forEach { match ->
+                    val lineNo = lineNumberAt(text, match.range.first)
+                    violations += "$relPath:$lineNo: ${match.value}"
                 }
             }
+        }
         assertTrue(
             "Modal sheet button rows must use equal-weight Modifier.weight(1f), never Alignment.End:\n" +
                 violations.joinToString("\n"),
@@ -477,7 +593,7 @@ class ArchitectureRulesTest {
         val root = locateSourcesDir()
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
         val tileFile = File(root, "capture/EssenciaTileService.kt")
-        val tileText = stripLineComments(tileFile.readText())
+        val tileText = stripKotlinComments(tileFile.readText())
         assertTrue(
             "EssenciaTileService must route through ShortcutTrampolineActivity",
             tileText.contains("ShortcutTrampolineActivity::class.java"),
@@ -497,20 +613,18 @@ class ArchitectureRulesTest {
 
         val codePattern = Regex("""\bOPEN_ACTIVITY_REQUEST_CODE\s*=\s*(\d+)""")
         val codesByFile = mutableMapOf<String, Int>()
-        root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .forEach { file ->
-                val text = stripLineComments(file.readText())
-                codePattern.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { code ->
-                    codesByFile[file.name] = code
-                }
+        loadKotlinSources(root).forEach { (relPath, raw) ->
+            val text = stripKotlinComments(raw)
+            codePattern.find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { code ->
+                codesByFile[relPath] = code
             }
-        val tileCode = codesByFile["EssenciaTileService.kt"]
-            ?: error("EssenciaTileService.kt must define OPEN_ACTIVITY_REQUEST_CODE")
-        val captureCode = codesByFile["CaptureNotification.kt"]
-            ?: error("CaptureNotification.kt must define OPEN_ACTIVITY_REQUEST_CODE")
-        val meetingCode = codesByFile["MeetingTileService.kt"]
-            ?: error("MeetingTileService.kt must define OPEN_ACTIVITY_REQUEST_CODE")
+        }
+        val tileCode = codesByFile["capture/EssenciaTileService.kt"]
+            ?: error("capture/EssenciaTileService.kt must define OPEN_ACTIVITY_REQUEST_CODE")
+        val captureCode = codesByFile["capture/CaptureNotification.kt"]
+            ?: error("capture/CaptureNotification.kt must define OPEN_ACTIVITY_REQUEST_CODE")
+        val meetingCode = codesByFile["capture/MeetingTileService.kt"]
+            ?: error("capture/MeetingTileService.kt must define OPEN_ACTIVITY_REQUEST_CODE")
         assertTrue(
             "EssenciaTileService request code ($tileCode) must differ from CaptureNotification ($captureCode) and MeetingTileService ($meetingCode)",
             tileCode != captureCode && tileCode != meetingCode,
@@ -528,7 +642,7 @@ class ArchitectureRulesTest {
     fun captureNotificationUsesActivityPendingIntents() {
         val root = locateSourcesDir()
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
-        val text = stripLineComments(
+        val text = stripKotlinComments(
             File(root, "capture/CaptureNotification.kt").readText(),
         )
         assertTrue(
@@ -559,12 +673,79 @@ class ArchitectureRulesTest {
         // call sites.
         val violations = scanExcluding(
             listOf("LocalApiRules.LAN_MUTABLE_WARNING"),
-            setOf("LocalApiUiParts.kt"),
+            setOf("localapi/LocalApiUiParts.kt"),
         )
         assertTrue(
             "LocalApiRules.LAN_MUTABLE_WARNING may only be referenced in localapi/LocalApiUiParts.kt:\n" +
                 violations.joinToString("\n"),
             violations.isEmpty(),
         )
+    }
+
+    @Test
+    fun guardSelfTestCatchesMultilineCalls() {
+        val sample = mapOf(
+            "screens/Bad.kt" to """
+                fun demo() {
+                    EssenciaButton
+                        (label = "Old")
+                    EssenciaBanner
+                    (message = "Bad")
+                }
+            """.trimIndent(),
+        )
+        val buttonHits = scanTextForRegex(sample, Regex("""\bEssenciaButton\s*[({]"""))
+        val bannerHits = scanTextForRegex(sample, Regex("""\bEssenciaBanner\s*[({]"""))
+        assertEquals(1, buttonHits.size)
+        assertTrue(buttonHits[0].startsWith("screens/Bad.kt:2:"))
+        assertEquals(1, bannerHits.size)
+        assertTrue(bannerHits[0].startsWith("screens/Bad.kt:4:"))
+    }
+
+    @Test
+    fun guardSelfTestIgnoresCommentsAndPreservesUrlsAndTrailingCode() {
+        val raw = """
+            // EssenciaButton(label = "line comment")
+            /* EssenciaBanner(
+               message = "block comment"
+            ) */
+            val url = "https://example.com" /* inline comment */ ; EssenciaButton(label = "live")
+        """.trimIndent()
+        val stripped = stripKotlinComments(raw)
+        assertTrue(stripped.contains("\"https://example.com\""))
+        assertFalse(stripped.contains("line comment"))
+        assertFalse(stripped.contains("block comment"))
+        val buttonHits = scanTextForRegex(mapOf("a.kt" to raw), Regex("""\bEssenciaButton\s*[({]"""))
+        val bannerHits = scanTextForRegex(mapOf("a.kt" to raw), Regex("""\bEssenciaBanner\s*[({]"""))
+        assertEquals(1, buttonHits.size)
+        assertTrue(buttonHits[0].startsWith("a.kt:5:"))
+        assertTrue(bannerHits.isEmpty())
+    }
+
+    @Test
+    fun guardSelfTestAllowlistIsPathScoped() {
+        val files = mapOf(
+            "settings/AppIconManager.kt" to "val ok = R.drawable.ic_launcher",
+            "other/AppIconManager.kt" to "val bad = R.drawable.ic_launcher",
+        )
+        val hits = scanTextForNeedles(
+            files,
+            listOf("R.drawable.ic_"),
+            skipPaths = setOf("settings/AppIconManager.kt"),
+        )
+        assertEquals(1, hits.size)
+        assertTrue(hits[0].startsWith("other/AppIconManager.kt:1:"))
+    }
+
+    @Test
+    fun guardSelfTestRejectsMissingAllowlistPath() {
+        val root = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        try {
+            verifySkipPathsExist(root, setOf("does/not/Exist.kt"))
+            fail("expected verifySkipPathsExist to fail on a nonexistent path")
+        } catch (_: AssertionError) {
+            // Expected.
+        }
     }
 }

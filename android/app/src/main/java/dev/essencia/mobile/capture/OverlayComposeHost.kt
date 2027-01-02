@@ -29,6 +29,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaPalette
+import dev.essencia.mobile.theme.ThemePrefs
 import dev.essencia.mobile.theme.EssenciaTheme
 
 /** Screen edge hosting the trigger for the pre-start outline wrap:
@@ -112,22 +113,8 @@ internal fun resolveOutlineOrigin(
  * Shared palette resolution for every composer host ([CaptureComposerActivity],
  * [OverlayComposeHost], and [dev.essencia.mobile.assistant.EssenciaAssistSession]).
  */
-internal fun resolveComposerPalette(context: Context): EssenciaPalette {
-    val themePrefs = context.getSharedPreferences("essencia_theme", Context.MODE_PRIVATE)
-    val themeMode = themePrefs.getString("theme_mode", "system") ?: "system"
-    val extraDark = themePrefs.getBoolean("extra_dark", false)
-    val systemDark = (context.resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    return when (themeMode) {
-        "light" -> EssenciaPalette.Light
-        "dark" -> if (extraDark) EssenciaPalette.ExtraDark else EssenciaPalette.Dark
-        else -> if (systemDark) {
-            if (extraDark) EssenciaPalette.ExtraDark else EssenciaPalette.Dark
-        } else {
-            EssenciaPalette.Light
-        }
-    }
-}
+internal fun resolveComposerPalette(context: Context): EssenciaPalette =
+    ThemePrefs.resolvePalette(context, ThemePrefs.isSystemDark(context))
 
 /**
  * Converts a hardware-backed [Bitmap] into a software `ARGB_8888` copy so
