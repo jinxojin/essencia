@@ -774,3 +774,24 @@ connected. Evidence: `docs/DEVICE_VERIFICATION.md` Results log,
   `maybeAutoProcess()` on the processor scope so recomposition cannot
   cancel the pipeline mid-flight. Regression-tested in
   `CaptureProcessorTest.kt`.
+
+### v0.8.1 — Batch 1 Tape QoL parity (2027-01-02)
+
+- [x] **Playback speed (`1x` / `1.25x` / `1.5x` / `2x`):**
+  `VoiceMemoPlayer.kt` speed pill, paused-state `MediaPlayer` guard,
+  OEM refusal fallback, per-capture reset, and `VoiceMemoPlayerTest.kt`.
+- [x] **Tap timestamped transcript turns to seek:**
+  `TranscriptTurns.kt` parser + active turn Essential Yellow left-rail
+  highlight in `CaptureInspector.kt` + `TranscriptTurnsTest.kt`.
+- [x] **Single-capture `.srt` / `.txt` export:**
+  `ShareExportModel.kt` + `ShareCapture.kt` monospace preview,
+  availability-gated `SRT` tile, Share/Save wiring, and
+  `ShareCaptureTest.kt`.
+- [x] **Import external audio as Tape:**
+  `capture/AudioImporter.kt` (RIFF/WAVE + `MediaExtractor`/`MediaCodec`,
+  256 MiB cap), `ACTION_SEND` `audio/*` consume-once + cancellation-safe
+  `dispatchPendingSharedAudio`, Library Tape `Import audio` picker, and
+  `AudioImporterTest.kt`.
+- [ ] **Phone 3a Flip-to-Record & `GlyphService` spike (WS5):**
+  `adb devices -l` was empty during Batch 1. Static audit complete;
+  re-run the read-only ADB checks once a Phone 3a is connected.

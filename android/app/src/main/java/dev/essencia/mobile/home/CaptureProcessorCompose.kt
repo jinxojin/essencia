@@ -44,6 +44,7 @@ fun rememberCaptureProcessor(
     sharedTextState: MutableState<String?>,
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
+    pendingAudioUriState: MutableState<Uri?>,
     // App-shortcut "Sync now" (ADR-0097 addendum): scaffold-owned
     // (permission + SyncService start live there); latest carried
     // via rememberUpdatedState like handle/transport above.
@@ -167,6 +168,16 @@ fun rememberCaptureProcessor(
                     processor.error = e.message ?: "failed to save shared image"
                 }
             }
+        }
+    }
+
+    // Share-sheet audio (WS4B): import a shared audio URI as a tape.
+    // Consumed synchronously before launching on the scaffold scope so
+    // state-clear never cancels import, refresh, or auto-process.
+    LaunchedEffect(pendingAudioUriState.value, handle) {
+        handle ?: return@LaunchedEffect
+        dispatchPendingSharedAudio(scope, pendingAudioUriState) { uri ->
+            processor.importAudioUriInternal(uri)
         }
     }
 

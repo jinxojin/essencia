@@ -377,3 +377,20 @@ internal fun <T> dispatchPendingSharedBatch(
         onSaveBatch(items)
     }
 }
+
+/**
+ * Consume a pending share-sheet audio URI synchronously before launching on
+ * the scaffold [scope] so Compose cancelling the LaunchedEffect on state clear
+ * never cancels import, refresh, sync scheduling, or auto-process.
+ */
+internal fun <T> dispatchPendingSharedAudio(
+    scope: CoroutineScope,
+    pendingState: MutableState<T?>,
+    onImport: suspend (T) -> Unit,
+) {
+    val item = pendingState.value ?: return
+    pendingState.value = null
+    scope.launch {
+        onImport(item)
+    }
+}

@@ -111,6 +111,7 @@ internal fun EssenciaScaffoldScreen(
     sharedTextState: MutableState<String?>,
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
+    pendingAudioUriState: MutableState<Uri?>,
     /** Meeting autostart (ADR-0111 fast entry): the scaffold consumes it
       *  once the workspace is open, so a gesture/tile/widget tap starts
       *  the session and never re-arms on rotation. */
@@ -279,6 +280,7 @@ internal fun EssenciaScaffoldScreen(
         sharedTextState = sharedTextState,
         captureModeState = captureModeState,
         pendingImageUrisState = pendingImageUrisState,
+        pendingAudioUriState = pendingAudioUriState,
         // App-shortcut Sync now (ADR-0097): same permission-gated
         // start as Settings → Sync's Sync now button.
         onSyncRequest = {
@@ -309,6 +311,13 @@ internal fun EssenciaScaffoldScreen(
             settingsPageName = SettingsPage.LocalApi.name
         },
     )
+    val importAudioLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            processor.importAudioUri(uri)
+        }
+    }
 
     // Scaffold data plumbing (Pass 3): the Local API mutation reloads,
     // the AutoSync inbound refresh, and the inspector resolution/edit
@@ -1038,6 +1047,9 @@ internal fun EssenciaScaffoldScreen(
                         onOpenMeeting = {
                             meetingAutoStart = true
                             showMeetingSheet = true
+                        },
+                        onImportAudio = {
+                            importAudioLauncher.launch(arrayOf("audio/*"))
                         },
                     )
                 }

@@ -138,6 +138,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <!-- Share sheet: audio files import as tapes (WS4B). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
             <!-- Default-assistant activity route (ADR-0012). -->
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />

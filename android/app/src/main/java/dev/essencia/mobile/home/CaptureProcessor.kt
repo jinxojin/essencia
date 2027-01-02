@@ -3,6 +3,7 @@ package dev.essencia.mobile.home
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.VoiceRecorder
+import dev.essencia.mobile.capture.importAudioUriToCanonicalWav
 import dev.essencia.mobile.models.CustomEndpointStore
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.InferenceEngine
@@ -294,6 +296,54 @@ class CaptureProcessor(
         meetingNoteCount = meetings.toInt()
         hasMoreNotes = list.size >= wanted
         notesLoaded = true
+    }
+
+    /**
+     * Imports an external audio [uri] as a tape capture: normalizes it to a
+     * canonical 16 kHz mono PCM16 WAV under `filesDir/recordings`, saves it
+     * via `saveMeetingNote`, refreshes the Library, schedules sync, and
+     * queues auto-processing. Deletes the copied WAV if the DB save fails.
+     */
+    fun importAudioUri(uri: Uri) {
+        scope.launch {
+            importAudioUriInternal(uri)
+        }
+    }
+
+    suspend fun importAudioUriInternal(uri: Uri) {
+        val current = getHandle() ?: run {
+            error = "Workspace is not ready. Wait, then try again."
+            return
+        }
+        val recordingsDir = File(context.filesDir, "recordings")
+        val blobsDir = File(context.filesDir, "blobs")
+        var copiedFile: File? = null
+        try {
+            val imported = withContext(Dispatchers.IO) {
+                importAudioUriToCanonicalWav(context, uri, recordingsDir)
+            }
+            copiedFile = imported.file
+            val saved = withContext(Dispatchers.IO) {
+                current.saveMeetingNote(
+                    title = imported.title,
+                    body = "",
+                    audioPath = imported.file.absolutePath,
+                    durationMs = imported.durationMs.toULong(),
+                    blobDir = blobsDir.absolutePath,
+                )
+            }
+            copiedFile = null // DB now owns the recording path.
+            refreshNotes()
+            AutoSync.schedule(context)
+            maybeAutoProcess(saved.id)
+            notice = "Audio imported as a tape."
+        } catch (e: CancellationException) {
+            copiedFile?.let { runCatching { it.delete() } }
+            throw e
+        } catch (e: Exception) {
+            copiedFile?.let { runCatching { it.delete() } }
+            error = e.message ?: "Could not read this audio file."
+        }
     }
 
     /** Loads the trashed captures behind the Library Trash pill. */

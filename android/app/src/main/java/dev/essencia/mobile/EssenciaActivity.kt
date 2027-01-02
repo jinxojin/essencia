@@ -85,6 +85,9 @@ class EssenciaActivity : ComponentActivity() {
     /** Pending shared image URIs (ACTION_SEND / SEND_MULTIPLE, image types). */
     private val pendingImageUris = mutableStateOf<List<Uri>>(emptyList())
 
+    /** Pending shared audio URI (ACTION_SEND, audio types), consumed once. */
+    private val pendingAudioUriState = mutableStateOf<Uri?>(null)
+
     /**
      * Pending meeting autostart (ADR-0111 fast entry): true when a
      * gesture, tile, or widget asked for a fresh session. The scaffold
@@ -147,6 +150,7 @@ class EssenciaActivity : ComponentActivity() {
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
+        pendingAudioUriState.value = extractAudioUri(intent)
         meetingAutostartState.value = extractMeetingAutostart(intent)
         meetingSeedWavState.value = extractMeetingSeedWavPath(intent)
         if (dev.essencia.mobile.essentialkey.CaptureAccessibles
@@ -191,6 +195,7 @@ class EssenciaActivity : ComponentActivity() {
                         sharedTextState,
                         captureModeState,
                         pendingImageUris,
+                        pendingAudioUriState,
                         meetingAutostartState,
                         meetingSeedWavState,
                         launchCapturePayload = coldLaunchPayload,
@@ -276,6 +281,7 @@ class EssenciaActivity : ComponentActivity() {
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
+        pendingAudioUriState.value = extractAudioUri(intent)
         meetingAutostartState.value = extractMeetingAutostart(intent)
         meetingSeedWavState.value = extractMeetingSeedWavPath(intent)
     }
@@ -401,5 +407,19 @@ class EssenciaActivity : ComponentActivity() {
         }
         intent.removeExtra(Intent.EXTRA_STREAM)
         return dev.essencia.mobile.capture.capSharedBatch(uris)
+    }
+
+    /**
+     * Shared audio URI from an ACTION_SEND audio intent, consumed once
+     * (the stream extra is stripped so a recreate never re-imports the
+     * same file). Returns early for non-audio intents before stripping.
+     */
+    private fun extractAudioUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val type = intent.type ?: return null
+        if (!type.startsWith("audio/")) return null
+        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        return uri
     }
 }

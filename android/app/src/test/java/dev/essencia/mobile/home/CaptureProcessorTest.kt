@@ -805,10 +805,46 @@ class CaptureProcessorTest {
     fun dispatchPendingSharedNoOpsWhenEmpty() = runBlocking {
         val textState = mutableStateOf<String?>(null)
         val batchState = mutableStateOf<List<String>>(emptyList())
+        val audioState = mutableStateOf<String?>(null)
         var calls = 0
         dispatchPendingSharedText(this, textState) { calls++ }
         dispatchPendingSharedBatch(this, batchState) { calls++ }
+        dispatchPendingSharedAudio(this, audioState) { calls++ }
         assertEquals(0, calls)
+    }
+
+    @Test
+    fun dispatchPendingSharedAudioClearsStateAndSurvivesEffectCancellation() = runBlocking {
+        val pendingState = mutableStateOf<String?>("content://media/audio/42")
+        val importStarted = CompletableDeferred<Unit>()
+        val allowFinish = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val ownerJob = launch {
+            val ownerScope = this
+            val effectJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                dispatchPendingSharedAudio(
+                    scope = ownerScope,
+                    pendingState = pendingState,
+                ) { uri ->
+                    events += "import:$uri"
+                    importStarted.complete(Unit)
+                    allowFinish.await()
+                    events += "refreshNotes"
+                    events += "maybeAutoProcess"
+                }
+                CompletableDeferred<Unit>().await()
+            }
+            assertNull(pendingState.value)
+            effectJob.cancel()
+            effectJob.join()
+            importStarted.await()
+            allowFinish.complete(Unit)
+        }
+        ownerJob.join()
+        assertEquals(
+            listOf("import:content://media/audio/42", "refreshNotes", "maybeAutoProcess"),
+            events,
+        )
     }
 
     // -- process overrides & pre-diarization helpers --------------------

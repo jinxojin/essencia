@@ -119,6 +119,9 @@ fun LibraryScreen(
     // Meeting entry (ADR-0111 Phase 1 Slice B): the secondary in-app
     // recording surface — opens the scaffold's TapeRecorderSheet.
     onOpenMeeting: () -> Unit = {},
+    // Audio import entry (WS4B): opens the system document picker for
+    // audio/* files and imports the selection as a tape.
+    onImportAudio: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -767,16 +770,27 @@ fun LibraryScreen(
         // inset clears the dock (xxxl) plus an lg gap, mirroring
         // New/Share.
         if (showMeetings) {
-            AdwButton(
-                label = if (meetingSessionActive) "Open tape" else "Start tape",
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(
-                        bottom = EssenciaSpacing.xxxl + EssenciaSpacing.lg,
-                    ),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = onOpenMeeting,
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = EssenciaSpacing.md)
+                    .padding(bottom = EssenciaSpacing.xxxl + EssenciaSpacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                AdwButton(
+                    label = if (meetingSessionActive) "Open tape" else "Start tape",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = onOpenMeeting,
+                )
+                AdwButton(
+                    label = "Import audio",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = onImportAudio,
+                )
+            }
         }
     }
 

@@ -913,3 +913,38 @@ read there, never restate from memory).
   Local Models hides the resting `Idle` engine pill, labels active states
   Loaded/Running, and both platforms spell `Customized`. No schema, wire,
   backup-format, prompt, or ADR-0110 invariant change.
+
+- **2027-01-02 (Batch 1 Tape QoL — mobile↔desktop parity)**:
+  - **Playback speed (`1x`/`1.25x`/`1.5x`/`2x`)**: Mobile
+    `VoiceMemoPlayer.kt` adds a monochrome tabular-mono speed pill in
+    the full 2-row player right zone (`MediaPlayer` paused-state guard
+    prevents accidental auto-resume, OEM rejection falls back to `1x`,
+    controller reset restores `1x` per capture). Desktop
+    `src/platform/audio.rs` adds a pure-Rust pitch-preserving WSOLA
+    overlap-add time-stretcher (`1.0x` bit-identical bypass, seek
+    generation reset, original-timeline `position_ms`) and a matching
+    inline speed button in `inspector.rs`.
+  - **Transcript tap/click-to-seek**: Shared pure turn parser
+    (`TranscriptTurns.kt` on Mobile, `src/services/ai_tape.rs` on
+    Desktop) matches `[MM:SS]`/`[H:MM:SS]` with optional speaker prefix,
+    joins continuations, and falls back to plain text when no line is
+    timestamped. Expanded inspector rows seek playback and highlight
+    the active turn with `surfaceRaised`/`surface_raised` and a
+    `2.dp`/`2px` Essential Yellow left rail.
+  - **Single-capture export (`.md` / `.srt` / `.txt`)**: Both shells
+    build `.srt` from `tape_segments` first and timestamped transcript
+    turns second (monotonic non-overlapping `HH:MM:SS,mmm` cues, hidden
+    when unavailable) plus clean zero-Markdown `.txt`. Mobile wires both
+    into `CaptureShareSheet` (Share + SAF Save); Desktop adds an inline
+    `Share / Export` panel with `Copy` and native `Save to file…`.
+  - **Import external audio as Tape**: Both shells normalize imports
+    to canonical 16 kHz mono PCM16 WAV (`<= 256 MiB`, `kind = "voice"`,
+    `tape` tag, sanitized 60-char filename title, fallback
+    `"Imported tape"`). Mobile adds `ACTION_SEND` `audio/*`
+    (consume-once, cancellation-safe `dispatchPendingSharedAudio`) and a
+    Library Tape `Import audio` picker (`MediaExtractor`/`MediaCodec` +
+    fast RIFF/WAVE stream normalizer). Desktop adds pure-Rust WAV
+    normalization plus bounded 120 s `ffmpeg` transcoding (honest
+    missing-`ffmpeg` error) and `Import audio` in Library Tape filter
+    and empty state. Zero new dependencies, migrations, wire changes, or
+    prompt edits.

@@ -427,18 +427,32 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   (`computeBalancedTransportOffsetX`, clamped inside the zone gaps so
   nothing overlaps at 360dp), mono `MM:SS` total far-right (`H:MM:SS`
   rollover at one hour), with the yellow seek rail tightened to
-  `height(22.dp)` sitting flush above it (no column gap); `compact =
-  true` collapses to a 1-row mini-player (flush-left play/pause glyph
-  in a 26x36 `CenterStart` box + weighted seek rail + `MM:SS / MM:SS`)
-  on the inspector Ask tab — the `remember(file)` controller is
-  untouched, so tab switches never interrupt playback.
+  `height(22.dp)` sitting flush above it (no column gap); the right
+  zone pairs a calm monochrome tabular-mono speed pill (`1x`, `1.25x`,
+  `1.5x`, `2x`, `dividerSubtle` border, `Role.Button`) beside the
+  total label without shifting the centered transport group.
+  `MediaPlayerAudioTransport` queues rate changes while paused so
+  changing speed never resumes playback, and degrades to `1x` if an
+  OEM codec rejects `playbackParams`. `compact = true` collapses to a
+  1-row mini-player (flush-left play/pause glyph in a 26x36
+  `CenterStart` box + weighted seek rail + `MM:SS / MM:SS`) on the
+  inspector Ask tab — the `remember(file)` controller is untouched, so
+  tab switches never interrupt playback and keep the selected speed.
   Full-width seek bar in desktop geometry (yellow passed rail +
   round yellow handle, ink outline; tap/drag seeks, EOF pauses at the
   end). External seek arrives as
   `seekRequest: Pair<Long, Int>?` — a nonce pair, so a re-tap of the
-  same meeting marker re-seeks (ADR-0111). No duration/status cue
-  line (ADR-0025). Rendered only when a file resolves locally
-  (`audio_path`, else the `audio_asset` blob).
+  same meeting marker re-seeks (ADR-0111). `onPlaybackProgress` feeds
+  `(positionMs, playing)` back to the inspector so expanded
+  timestamped transcript turns (`library/TranscriptTurns.kt`) render
+  as tappable rows (`>= 48.dp`) with a `surfaceRaised` fill and `2.dp`
+  `essentialYellow` left rail on the active turn. Capture Share Sheet
+  (`library/ShareCapture.kt`, `ShareExportModel.kt`) supports
+  `Image`, `PDF`, `Markdown`, `SRT` (shown only when `tapeSegments` or
+  timestamped turns exist), and `Text` (plain UTF-8 without Markdown
+  syntax) inside a horizontally scrollable tile row. No
+  duration/status cue line (ADR-0025). Rendered only when a file
+  resolves locally (`audio_path`, else the `audio_asset` blob).
 - **Last-sync readout (Slice 7a, F2)** — the Paired devices group on
   Settings > Sync keeps one persistent last-sync outcome
   (`SyncStateHolder.recordOutcome`: timestamp + success + concise
