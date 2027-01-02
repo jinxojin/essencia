@@ -71,6 +71,66 @@ fn sanitize_filename_slugs_titles_safely() {
 }
 
 #[test]
+fn unique_slug_never_reissues_a_suffixed_slug() {
+    // A title that sanitizes to an already-issued suffixed slug must
+    // not collide with it, in either order.
+    let mut used = HashSet::new();
+    assert_eq!(unique_slug(&mut used, "foo".into()), "foo");
+    assert_eq!(unique_slug(&mut used, "foo".into()), "foo-2");
+    assert_eq!(unique_slug(&mut used, "foo-2".into()), "foo-2-2");
+
+    let mut used = HashSet::new();
+    assert_eq!(unique_slug(&mut used, "foo-2".into()), "foo-2");
+    assert_eq!(unique_slug(&mut used, "foo".into()), "foo");
+    assert_eq!(unique_slug(&mut used, "foo".into()), "foo-3");
+
+    // Fallback slug collisions behave the same.
+    let mut used = HashSet::new();
+    assert_eq!(unique_slug(&mut used, FALLBACK_SLUG.into()), "capture");
+    assert_eq!(unique_slug(&mut used, FALLBACK_SLUG.into()), "capture-2");
+    assert_eq!(unique_slug(&mut used, "capture-2".into()), "capture-2-2");
+}
+
+#[test]
+fn unique_slug_suffix_stays_within_slug_cap() {
+    let base = "x".repeat(MAX_SLUG_CHARS);
+    let mut used = HashSet::new();
+    assert_eq!(unique_slug(&mut used, base.clone()), base);
+    let second = unique_slug(&mut used, base.clone());
+    assert!(second.len() <= MAX_SLUG_CHARS, "{second}");
+    assert!(second.ends_with("-2"), "{second}");
+    let third = unique_slug(&mut used, base);
+    assert!(third.len() <= MAX_SLUG_CHARS, "{third}");
+    assert_ne!(second, third);
+}
+
+#[test]
+fn backup_files_paths_are_unique_under_slug_collisions() {
+    let captures = ["foo", "foo", "foo-2", "foo"]
+        .into_iter()
+        .map(|title| Capture::note(title, "body", stamp()))
+        .collect();
+    let backup = WorkspaceBackup {
+        captures,
+        events: Vec::new(),
+        tasks: Vec::new(),
+        collections: Vec::new(),
+        trashed_captures: Vec::new(),
+    };
+    let rendered = backup.files().expect("render backup files");
+    let mut paths: Vec<&str> = rendered
+        .files
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let total = paths.len();
+    paths.sort_unstable();
+    paths.dedup();
+    assert_eq!(paths.len(), total, "{paths:?}");
+    assert_eq!(rendered.capture_count, 4);
+}
+
+#[test]
 fn capture_markdown_carries_frontmatter_transcript_links_and_tasks() {
     let capture = fixture_capture();
     let task = fixture_task(Some(capture.id.clone()));
