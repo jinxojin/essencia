@@ -21,8 +21,8 @@ use rusqlite::params;
 use crate::domain::Capture;
 use crate::ids::EntityId;
 use crate::search_hybrid::{
-    dot_f32_le, embedding_content_hash, embedding_source_text_parts, encode_f32_le, l2_normalize,
-    rrf_fuse,
+    MAX_EMBEDDING_DIMS, dot_f32_le, embedding_content_hash, embedding_source_text_parts,
+    encode_f32_le, l2_normalize, rrf_fuse, validate_embedding_vector,
 };
 use crate::store::{Database, StoreError};
 
@@ -123,12 +123,14 @@ impl Database {
         Ok(needed)
     }
 
-    /// Stores (or replaces) one capture's embedding. Defensively
-    /// L2-normalizes `vec` before encoding so callers can never persist a
-    /// non-unit vector that would distort cosine ranking; the stored blob
-    /// is f32 little-endian with `dims = vec.len()`. A foreign-key
-    /// violation (unknown `capture_id`) surfaces as a SQLite error — the
-    /// row is never written for a capture that does not exist.
+    /// Stores (or replaces) one capture's embedding. Rejects empty,
+    /// all-zero, non-finite, or oversized vectors with
+    /// [`StoreError::InvalidInput`] before touching the database; valid
+    /// vectors are defensively L2-normalized before encoding so callers
+    /// can never persist a non-unit vector that would distort cosine
+    /// ranking. The stored blob is f32 little-endian with `dims = vec.len()`.
+    /// A foreign-key violation (unknown `capture_id`) surfaces as a SQLite
+    /// error — the row is never written for a capture that does not exist.
     pub fn upsert_capture_embedding(
         &mut self,
         capture_id: &EntityId,
@@ -136,6 +138,8 @@ impl Database {
         content_hash: &str,
         vec: &[f32],
     ) -> Result<(), StoreError> {
+        validate_embedding_vector(vec)
+            .map_err(|reason| StoreError::InvalidInput(format!("embedding vector: {reason}")))?;
         let mut normalized = vec.to_vec();
         l2_normalize(&mut normalized);
         self.conn.execute(
@@ -198,22 +202,36 @@ impl Database {
         if query_vec.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
+        validate_embedding_vector(query_vec).map_err(|reason| {
+            StoreError::InvalidInput(format!("embedding query vector: {reason}"))
+        })?;
         let mut stmt = self.conn.prepare(
-            "SELECT e.capture_id, e.vec
+            "SELECT e.capture_id, e.dims, e.vec
              FROM capture_embeddings e
              JOIN captures c ON c.capture_id = e.capture_id
              WHERE e.model_id = ?1 AND c.deleted = 0 AND c.deleted_at IS NULL",
         )?;
         let rows = stmt.query_map(params![model_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+            ))
         })?;
         let mut scored: Vec<(EntityId, f32)> = Vec::new();
         for row in rows {
-            let (capture_id, blob) = row?;
+            let (capture_id, raw_dims, blob) = row?;
             let Ok(id) = EntityId::parse(capture_id) else {
                 continue;
             };
-            // Length-mismatched blobs (a different model/dims) never compare.
+            // Validate stored metadata too: corrupt dims, non-finite data,
+            // zero vectors, or length-mismatched blobs never compare.
+            let Ok(dims) = usize::try_from(raw_dims) else {
+                continue;
+            };
+            if dims == 0 || dims > MAX_EMBEDDING_DIMS || blob.len() != dims.saturating_mul(4) {
+                continue;
+            }
             let Some(cosine) = dot_f32_le(query_vec, &blob) else {
                 continue;
             };
@@ -670,6 +688,82 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0, "the embedding row itself is deleted");
         assert_eq!(db.embedding_index_stats("m").unwrap().total_active_count, 0);
+    }
+
+    #[test]
+    fn embedding_upsert_and_query_reject_invalid_vectors() {
+        let mut db = db();
+        let capture = note("Idea", "body");
+        db.upsert_capture(&capture).unwrap();
+        let hash = hash_of(&capture);
+        for bad in [
+            vec![],
+            vec![0.0, 0.0],
+            vec![f32::NAN, 1.0],
+            vec![f32::INFINITY, 1.0],
+            vec![1.0; MAX_EMBEDDING_DIMS + 1],
+        ] {
+            let error = db
+                .upsert_capture_embedding(&capture.id, "m", &hash, &bad)
+                .unwrap_err();
+            assert!(
+                matches!(error, StoreError::InvalidInput(_)),
+                "expected InvalidInput, got {error:?}"
+            );
+        }
+        let rows: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM capture_embeddings", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 0, "invalid upserts must not persist rows");
+
+        // Query vectors get the same validation (empty still means FTS
+        // fallback, tracked separately).
+        for bad in [
+            vec![0.0, 0.0],
+            vec![f32::NAN, 1.0],
+            vec![1.0; MAX_EMBEDDING_DIMS + 1],
+        ] {
+            assert!(matches!(
+                db.embedding_candidates(&bad, "m", 10),
+                Err(StoreError::InvalidInput(_))
+            ));
+        }
+        assert!(db.embedding_candidates(&[], "m", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn embedding_candidates_skip_corrupt_stored_vectors() {
+        let mut db = db();
+        let good = note("Good", "body");
+        let bad_dims = note("Bad dims", "body");
+        let bad_len = note("Bad len", "body");
+        let bad_nan = note("Bad nan", "body");
+        let zero = note("Zero", "body");
+        for capture in [&good, &bad_dims, &bad_len, &bad_nan, &zero] {
+            db.upsert_capture(capture).unwrap();
+        }
+        db.upsert_capture_embedding(&good.id, "m", "h", &[1.0, 0.0])
+            .unwrap();
+        let insert_raw = |id: &EntityId, dims: i64, blob: Vec<u8>| {
+            db.conn
+                .execute(
+                    "INSERT INTO capture_embeddings (capture_id, model_id, content_hash, dims, vec)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![id.to_string(), "m", "h", dims, blob],
+                )
+                .unwrap();
+        };
+        insert_raw(&bad_dims.id, 1, encode_f32_le(&[1.0, 0.0]));
+        insert_raw(&bad_len.id, 2, encode_f32_le(&[1.0]));
+        insert_raw(&bad_nan.id, 2, encode_f32_le(&[f32::NAN, 1.0]));
+        insert_raw(&zero.id, 2, encode_f32_le(&[0.0, 0.0]));
+
+        let candidates = db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, good.id);
     }
 
     #[test]

@@ -11,6 +11,12 @@ use crate::crypto::content_hash;
 use crate::domain::{Capture, normalize_tags};
 use crate::ids::EntityId;
 
+/// Hard cap on embedding dimensions accepted from callers or compared in
+/// cosine scans. Covers every supported embedding model (current built-in
+/// is 384 dims, MRL targets 256–768) while rejecting hostile or corrupt
+/// oversized vectors before they can bloat the database or scan cost.
+pub const MAX_EMBEDDING_DIMS: usize = 4096;
+
 /// The canonical embedding text of a capture (ADR-0109 §1): title, summary,
 /// body, transcript, normalized tags, and image caption, joined with single
 /// spaces and blank parts dropped. Deterministic and hash-stable — an edit,
@@ -81,6 +87,26 @@ pub fn l2_normalize(vec: &mut [f32]) {
     }
 }
 
+/// Validates an embedding vector before storage or comparison: non-empty,
+/// within [`MAX_EMBEDDING_DIMS`], all finite, and with a finite positive
+/// squared norm (rejects all-zero and overflow/normalization hazards).
+pub fn validate_embedding_vector(vec: &[f32]) -> Result<(), &'static str> {
+    if vec.is_empty() {
+        return Err("embedding vector is empty");
+    }
+    if vec.len() > MAX_EMBEDDING_DIMS {
+        return Err("embedding vector has too many dimensions");
+    }
+    if vec.iter().any(|value| !value.is_finite()) {
+        return Err("embedding vector contains non-finite values");
+    }
+    let sum_squares: f32 = vec.iter().map(|value| value * value).sum();
+    if !sum_squares.is_finite() || sum_squares <= 0.0 {
+        return Err("embedding vector is zero or overflows its norm");
+    }
+    Ok(())
+}
+
 /// Encodes `vec` as f32 little-endian bytes (the `capture_embeddings.vec`
 /// storage format, `dims * 4` bytes).
 pub fn encode_f32_le(vec: &[f32]) -> Vec<u8> {
@@ -92,16 +118,34 @@ pub fn encode_f32_le(vec: &[f32]) -> Vec<u8> {
 }
 
 /// Cosine dot product of `a` against a stored little-endian blob. `None`
-/// when the blob length does not match `a.len() * 4` (a stored vector from
-/// a different model/dims can never be compared against this query).
+/// when either side is empty, oversized, non-finite, all-zero, or when the
+/// blob length does not match `a.len() * 4` (a stored vector from a
+/// different model/dims can never be compared against this query). Any
+/// non-finite intermediate sum is rejected too.
 pub fn dot_f32_le(a: &[f32], blob: &[u8]) -> Option<f32> {
+    if a.is_empty() || a.len() > MAX_EMBEDDING_DIMS {
+        return None;
+    }
     if blob.len() != a.len() * 4 {
         return None;
     }
-    let mut sum = 0.0;
+    let mut sum = 0.0f32;
+    let mut query_nonzero = false;
+    let mut stored_nonzero = false;
     for (value, chunk) in a.iter().zip(blob.as_chunks::<4>().0) {
+        if !value.is_finite() {
+            return None;
+        }
         let stored = f32::from_le_bytes(*chunk);
+        if !stored.is_finite() {
+            return None;
+        }
+        query_nonzero |= *value != 0.0;
+        stored_nonzero |= stored != 0.0;
         sum += value * stored;
+    }
+    if !query_nonzero || !stored_nonzero || !sum.is_finite() {
+        return None;
     }
     Some(sum)
 }
@@ -135,7 +179,7 @@ pub fn rrf_fuse(
     // or above the noise floor.
     let mut ranked: Vec<&(EntityId, f32)> = vec_scored
         .iter()
-        .filter(|(_, cosine)| *cosine >= min_cosine)
+        .filter(|(_, cosine)| cosine.is_finite() && *cosine >= min_cosine)
         .collect();
     ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     for (rank, (id, _)) in ranked.iter().enumerate() {
@@ -225,10 +269,34 @@ mod tests {
     }
 
     #[test]
-    fn dot_f32_le_rejects_length_mismatch() {
+    fn validate_embedding_vector_rejects_degenerate_and_oversized_vectors() {
+        assert!(validate_embedding_vector(&[1.0, 0.0]).is_ok());
+        assert!(validate_embedding_vector(&[]).is_err());
+        assert!(validate_embedding_vector(&[0.0, -0.0]).is_err());
+        assert!(validate_embedding_vector(&[f32::NAN, 1.0]).is_err());
+        assert!(validate_embedding_vector(&[f32::INFINITY, 1.0]).is_err());
+        assert!(validate_embedding_vector(&[f32::MAX, 1.0]).is_err());
+        assert!(validate_embedding_vector(&vec![1.0; MAX_EMBEDDING_DIMS + 1]).is_err());
+        assert!(validate_embedding_vector(&vec![1.0; MAX_EMBEDDING_DIMS]).is_ok());
+    }
+
+    #[test]
+    fn dot_f32_le_rejects_length_mismatch_and_invalid_vectors() {
         let vec = vec![1.0, 2.0, 3.0];
         assert_eq!(dot_f32_le(&vec, &encode_f32_le(&vec[..2])), None);
-        assert_eq!(dot_f32_le(&[], &[]), Some(0.0));
+        assert_eq!(dot_f32_le(&[], &[]), None);
+        assert_eq!(dot_f32_le(&[0.0, 0.0], &encode_f32_le(&[1.0, 0.0])), None);
+        assert_eq!(dot_f32_le(&[1.0, 0.0], &encode_f32_le(&[0.0, 0.0])), None);
+        assert_eq!(
+            dot_f32_le(&[f32::NAN, 0.0], &encode_f32_le(&[1.0, 0.0])),
+            None
+        );
+        assert_eq!(
+            dot_f32_le(&[1.0, 0.0], &encode_f32_le(&[f32::NAN, 0.0])),
+            None
+        );
+        let oversized = vec![1.0; MAX_EMBEDDING_DIMS + 1];
+        assert_eq!(dot_f32_le(&oversized, &encode_f32_le(&oversized)), None);
     }
 
     #[test]
