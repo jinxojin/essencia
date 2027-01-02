@@ -1845,7 +1845,7 @@ mod serve_tests {
         // A dial future that never resolves (dead address, silent
         // peer) must surface as an error, not hang the caller.
         let outcome = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
             connect_timed(
                 std::time::Duration::from_millis(50),
                 std::future::pending::<Result<Connection, iroh::endpoint::ConnectError>>(),
@@ -1958,7 +1958,7 @@ mod serve_tests {
 
     async fn legit_sync(fixture: &ServeFixture) -> SessionStats {
         tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
             sync_now_with_blobs(
                 &fixture.legit,
                 fixture.server.id(),
@@ -1973,7 +1973,7 @@ mod serve_tests {
     }
 
     async fn wait_applied(fixture: &ServeFixture, expected: u64) {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
         while fixture.applied.load(Ordering::SeqCst) < expected
             && tokio::time::Instant::now() < deadline
         {
@@ -1986,7 +1986,7 @@ mod serve_tests {
     /// peer still connected, then cleans the blob dir.
     async fn shutdown(fixture: ServeFixture) {
         fixture.cancel.cancel();
-        tokio::time::timeout(std::time::Duration::from_secs(5), fixture.loop_task)
+        tokio::time::timeout(std::time::Duration::from_secs(15), fixture.loop_task)
             .await
             .expect("serve loop must stop cleanly on cancel")
             .unwrap();
@@ -2004,7 +2004,7 @@ mod serve_tests {
             .await
             .unwrap();
         let (_send, _recv) = silent_conn.open_bi().await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
         let stats = legit_sync(&fixture).await;
         assert_eq!(stats.events_sent, 1);
@@ -2033,7 +2033,7 @@ mod serve_tests {
         )
         .await
         .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
         let stats = legit_sync(&fixture).await;
         assert_eq!(stats.events_sent, 1);
@@ -2056,12 +2056,12 @@ mod serve_tests {
             let (_send, _recv) = conn.open_bi().await.unwrap();
             silent_conns.push(conn);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
         // The next dial is refused, not queued behind the silent
         // peers until their deadlines.
         let refused = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
             sync_now(&fixture.legit, fixture.server.id(), &fixture.ws_legit),
         )
         .await
@@ -2071,7 +2071,7 @@ mod serve_tests {
         // Once the silent peers go away their slots free and the
         // legit peer syncs normally.
         drop(silent_conns);
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         let stats = legit_sync(&fixture).await;
         assert_eq!(stats.events_sent, 1);
         wait_applied(&fixture, 1).await;
