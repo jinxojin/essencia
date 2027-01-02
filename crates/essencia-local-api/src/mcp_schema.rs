@@ -1,9 +1,57 @@
 //! MCP tool schema catalog and annotations (ADR-0105, ADR-0106).
+//!
+//! String/array caps in the schemas (`maxLength`/`maxItems`) mirror
+//! the server-side bounds via the shared constants, so a client that
+//! validates against the schema never sends input the server would
+//! reject. Fields the server does not cap (id/cursor strings)
+//! advertise no cap.
 
 use serde_json::{Value, json};
 
-use crate::query::LocalApiService;
+use crate::mutate::{
+    MAX_BODY_BYTES, MAX_COLLECTION_IDS, MAX_COLLECTION_NAME_CHARS, MAX_DUE_LABEL_CHARS,
+    MAX_LINK_DOMAIN_CHARS, MAX_LINK_TITLE_CHARS, MAX_LINK_URL_CHARS, MAX_LINKS, MAX_TAG_CHARS,
+    MAX_TAGS, MAX_TITLE_CHARS, TIMESTAMP_CHARS,
+};
+use crate::query::{LocalApiService, MAX_SEARCH_QUERY_CHARS};
 use crate::scopes::Scope;
+
+/// The `links` argument shape shared by `create_capture` and
+/// `update_capture`, capped exactly as `normalize_links` enforces.
+fn links_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MAX_LINKS,
+        "items": {
+            "type": "object",
+            "properties": {
+                "url": { "type": "string", "maxLength": MAX_LINK_URL_CHARS },
+                "title": { "type": "string", "maxLength": MAX_LINK_TITLE_CHARS },
+                "domain": { "type": "string", "maxLength": MAX_LINK_DOMAIN_CHARS }
+            }
+        }
+    })
+}
+
+/// The `tags` argument shape shared by `create_capture` and
+/// `update_capture`, capped exactly as `normalize_tags` enforces.
+fn tags_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MAX_TAGS,
+        "items": { "type": "string", "maxLength": MAX_TAG_CHARS }
+    })
+}
+
+/// The `collection_ids` argument shape shared by `create_capture`
+/// and `update_capture`.
+fn collection_ids_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MAX_COLLECTION_IDS,
+        "items": { "type": "string" }
+    })
+}
 
 /// MCP tool annotation hints (ADR-0105 / ADR-0106).
 fn tool_annotations(read_only: bool, destructive: bool, idempotent: bool) -> Value {
@@ -29,8 +77,8 @@ fn read_tool_definitions() -> Value {
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
                     "cursor": { "type": "string", "description": "next_cursor from a previous page" },
                     "kind": { "type": "string", "enum": ["note", "voice", "screenshot", "web"] },
-                    "tag": { "type": "string" },
-                    "since": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS lower bound on created_at" }
+                    "tag": { "type": "string", "maxLength": MAX_TAG_CHARS },
+                    "since": { "type": "string", "maxLength": TIMESTAMP_CHARS, "description": "floating-local YYYY-MM-DDTHH:MM:SS lower bound on created_at" }
                 }
             },
             "annotations": annotations
@@ -64,7 +112,7 @@ fn read_tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "q": { "type": "string" },
+                    "q": { "type": "string", "maxLength": MAX_SEARCH_QUERY_CHARS },
                     "scope": { "type": "string", "enum": ["all", "captures", "tasks"] },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
                 },
@@ -78,7 +126,7 @@ fn read_tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "hash": { "type": "string", "description": "64 lowercase hex BLAKE3 hash" },
+                    "hash": { "type": "string", "maxLength": 64, "description": "64 lowercase hex BLAKE3 hash" },
                     "inline_base64": { "type": "boolean" }
                 },
                 "required": ["hash"]
@@ -123,13 +171,16 @@ fn write_tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "title": { "type": "string" },
-                    "body": { "type": "string" },
+                    "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
+                    // Server caps body at 64 KiB of UTF-8 bytes;
+                    // maxLength counts characters, so this is the
+                    // character ceiling of the same bound.
+                    "body": { "type": "string", "maxLength": MAX_BODY_BYTES },
                     "kind": { "type": "string", "enum": ["note", "web"] },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "links": { "type": "array", "items": { "type": "object", "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "domain": { "type": "string" } } } },
-                    "collection_ids": { "type": "array", "items": { "type": "string" } },
-                    "created_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS; defaults to now" }
+                    "tags": tags_schema(),
+                    "links": links_schema(),
+                    "collection_ids": collection_ids_schema(),
+                    "created_at": { "type": "string", "maxLength": TIMESTAMP_CHARS, "description": "floating-local YYYY-MM-DDTHH:MM:SS; defaults to now" }
                 }
             },
             "annotations": annotations
@@ -140,10 +191,10 @@ fn write_tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "title": { "type": "string" },
+                    "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
                     "capture_id": { "type": "string" },
-                    "due_label": { "type": "string" },
-                    "due_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS" },
+                    "due_label": { "type": "string", "maxLength": MAX_DUE_LABEL_CHARS },
+                    "due_at": { "type": "string", "maxLength": TIMESTAMP_CHARS, "description": "floating-local YYYY-MM-DDTHH:MM:SS" },
                     "status": { "type": "string", "enum": ["upcoming", "pending", "done", "completed"] }
                 },
                 "required": ["title"]
@@ -155,7 +206,7 @@ fn write_tool_definitions() -> Value {
             "description": "Create a manual collection with a name.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "name": { "type": "string" } },
+                "properties": { "name": { "type": "string", "maxLength": MAX_COLLECTION_NAME_CHARS } },
                 "required": ["name"]
             },
             "annotations": annotations
@@ -174,11 +225,11 @@ fn update_tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "title": { "type": "string" },
-                    "body": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "links": { "type": "array", "items": { "type": "object" } },
-                    "collection_ids": { "type": "array", "items": { "type": "string" } }
+                    "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
+                    "body": { "type": "string", "maxLength": MAX_BODY_BYTES },
+                    "tags": tags_schema(),
+                    "links": links_schema(),
+                    "collection_ids": collection_ids_schema()
                 },
                 "required": ["id"]
             },
@@ -191,10 +242,10 @@ fn update_tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "title": { "type": "string" },
+                    "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
                     "status": { "type": "string", "enum": ["upcoming", "pending", "done", "completed"] },
-                    "due_label": { "type": "string" },
-                    "due_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS" }
+                    "due_label": { "type": "string", "maxLength": MAX_DUE_LABEL_CHARS },
+                    "due_at": { "type": "string", "maxLength": TIMESTAMP_CHARS, "description": "floating-local YYYY-MM-DDTHH:MM:SS" }
                 },
                 "required": ["id"]
             },
@@ -207,7 +258,7 @@ fn update_tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "name": { "type": "string" }
+                    "name": { "type": "string", "maxLength": MAX_COLLECTION_NAME_CHARS }
                 },
                 "required": ["id", "name"]
             },

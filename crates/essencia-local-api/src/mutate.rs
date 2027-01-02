@@ -190,26 +190,31 @@ pub struct UpdateTaskInput {
 }
 
 // Input bounds (ADR-0106): everything a remote client can push into
-// the vault is capped before the engine ever sees it.
-const MAX_TITLE_CHARS: usize = 500;
-const MAX_BODY_BYTES: usize = 64 * 1024;
+// the vault is capped before the engine ever sees it. `pub(crate)`
+// so the MCP schema catalog (`mcp_schema.rs`) advertises the exact
+// same caps as `maxLength`/`maxItems` instead of drifting copies.
+pub(crate) const MAX_TITLE_CHARS: usize = 500;
+pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_DERIVED_TITLE_CHARS: usize = 80;
-const MAX_TAGS: usize = 32;
+pub(crate) const MAX_TAGS: usize = 32;
 pub(crate) const MAX_TAG_CHARS: usize = 64;
-const MAX_LINKS: usize = 32;
-const MAX_LINK_URL_CHARS: usize = 2048;
-const MAX_LINK_TITLE_CHARS: usize = 500;
-const MAX_LINK_DOMAIN_CHARS: usize = 253;
-const MAX_COLLECTION_IDS: usize = 32;
-const MAX_COLLECTION_NAME_CHARS: usize = 120;
-const MAX_DUE_LABEL_CHARS: usize = 120;
+pub(crate) const MAX_LINKS: usize = 32;
+pub(crate) const MAX_LINK_URL_CHARS: usize = 2048;
+pub(crate) const MAX_LINK_TITLE_CHARS: usize = 500;
+pub(crate) const MAX_LINK_DOMAIN_CHARS: usize = 253;
+pub(crate) const MAX_COLLECTION_IDS: usize = 32;
+pub(crate) const MAX_COLLECTION_NAME_CHARS: usize = 120;
+pub(crate) const MAX_DUE_LABEL_CHARS: usize = 120;
+/// `YYYY-MM-DDTHH:MM:SS` floating-local stamps are exactly this long.
+pub(crate) const TIMESTAMP_CHARS: usize = 19;
 
 /// Strict `YYYY-MM-DDTHH:MM:SS` check (floating-local stamps, the
 /// same format the engine writes for `trashed_at`): exact length plus
 /// a real calendar parse, so impossible dates like `2026-02-31` are
 /// rejected (the old hand-rolled range check accepted them).
 pub(crate) fn is_valid_timestamp(raw: &str) -> bool {
-    raw.len() == 19 && chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").is_ok()
+    raw.len() == TIMESTAMP_CHARS
+        && chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").is_ok()
 }
 
 /// The server's floating-local wall clock in the engine's `trashed_at`
@@ -372,10 +377,12 @@ fn checked_due_label(raw: &str) -> Result<String, ApiError> {
 }
 
 /// Task status: `upcoming`/`pending` -> Upcoming, `completed`/`done`
-/// -> Completed, absent defaults to Upcoming; anything else is 400.
+/// -> Completed, absent defaults to Upcoming; anything else —
+/// including an explicit empty/blank string, which must not silently
+/// flip a completed task back to Upcoming on update — is 400.
 fn normalize_status(raw: Option<&str>) -> Result<TaskStatus, ApiError> {
     match raw.map(str::trim) {
-        None | Some("") => Ok(TaskStatus::Upcoming),
+        None => Ok(TaskStatus::Upcoming),
         Some("upcoming") | Some("pending") => Ok(TaskStatus::Upcoming),
         Some("completed") | Some("done") => Ok(TaskStatus::Completed),
         Some(_) => Err(ApiError::BadRequest("bad_status")),
@@ -1200,5 +1207,13 @@ mod tests {
             normalize_status(Some("someday")),
             Err(ApiError::BadRequest("bad_status"))
         ));
+        // An explicit empty/blank status is invalid, not the absent
+        // default: on update it must not silently reopen a task.
+        for blank in ["", "   "] {
+            assert!(matches!(
+                normalize_status(Some(blank)),
+                Err(ApiError::BadRequest("bad_status"))
+            ));
+        }
     }
 }

@@ -522,10 +522,14 @@ impl LocalApiService {
     /// filesystem metadata *before* any full read, so oversized blobs
     /// never enter RAM; they come back as [`InlineBlob::TooLarge`]
     /// carrying the metadata, which the caller renders as `isError:
-    /// true` with the REST path as the fallback.
+    /// true` with the REST path as the fallback. The read itself is
+    /// also capped at `max_inline_blob_bytes + 1`, so a blob that
+    /// grows (or is replaced) between the stat and the read still
+    /// cannot pull more than the cap into RAM — the extra byte is
+    /// how growth past the cap is detected and reported `TooLarge`.
     pub async fn blob_inline(&self, hash: &str) -> Result<InlineBlob, ApiError> {
         let stat = self.stat_blob(hash).await?;
-        let meta = BlobMetaDto {
+        let mut meta = BlobMetaDto {
             hash: hash.to_string(),
             mime_type: stat.mime_type.to_string(),
             size_bytes: stat.size_bytes,
@@ -534,9 +538,16 @@ impl LocalApiService {
         if stat.size_bytes > self.max_inline_blob_bytes {
             return Ok(InlineBlob::TooLarge { meta });
         }
-        let bytes = tokio::fs::read(self.blob_dir.join(hash))
-            .await
-            .map_err(blob_io_error)?;
+        let bytes = read_blob_capped(self.blob_dir.join(hash), self.max_inline_blob_bytes).await?;
+        if bytes.len() > self.max_inline_blob_bytes {
+            // Grew past the cap after the stat: report at least the
+            // bytes actually seen, never the stale smaller size.
+            meta.size_bytes = meta.size_bytes.max(bytes.len());
+            return Ok(InlineBlob::TooLarge { meta });
+        }
+        // The payload actually read is the size truth for `Data`
+        // (the file may have shrunk since the stat).
+        meta.size_bytes = bytes.len();
         Ok(InlineBlob::Data {
             base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
             meta,
@@ -571,6 +582,25 @@ impl LocalApiService {
 struct BlobStat {
     mime_type: &'static str,
     size_bytes: usize,
+}
+
+/// Read at most `cap + 1` bytes of the blob at `path` (the extra
+/// byte lets the caller detect a file larger than `cap` without
+/// ever holding more than that in RAM). Synchronous IO on the
+/// blocking pool, like the header sniff in `stat_blob`.
+async fn read_blob_capped(path: PathBuf, cap: usize) -> Result<Vec<u8>, ApiError> {
+    task::spawn_blocking(move || {
+        use std::io::Read as _;
+        let mut file = std::fs::File::open(&path).map_err(blob_io_error)?;
+        let mut bytes = Vec::new();
+        file.by_ref()
+            .take(cap.saturating_add(1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(blob_io_error)?;
+        Ok(bytes)
+    })
+    .await
+    .map_err(|_| ApiError::Internal)?
 }
 
 /// File I/O failure mapping: missing file is `404`, everything else
@@ -623,4 +653,33 @@ fn matches_filters(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn capped_blob_read_never_exceeds_cap_plus_one() {
+        let path = std::env::temp_dir().join(format!(
+            "essencia-local-api-capped-read-{}",
+            essencia_core::ids::EntityId::new()
+        ));
+        std::fs::write(&path, vec![7u8; 4096]).unwrap();
+        // Over the cap: exactly cap + 1 bytes come back (the growth
+        // sentinel), never the whole file.
+        let bytes = read_blob_capped(path.clone(), 1024).await.unwrap();
+        assert_eq!(bytes.len(), 1025);
+        // At/under the cap: the exact bytes.
+        let bytes = read_blob_capped(path.clone(), 4096).await.unwrap();
+        assert_eq!(bytes.len(), 4096);
+        let bytes = read_blob_capped(path.clone(), usize::MAX).await.unwrap();
+        assert_eq!(bytes.len(), 4096);
+        std::fs::remove_file(&path).unwrap();
+        // A missing file stays the 404 mapping.
+        assert!(matches!(
+            read_blob_capped(path, 1024).await,
+            Err(ApiError::NotFound)
+        ));
+    }
 }
