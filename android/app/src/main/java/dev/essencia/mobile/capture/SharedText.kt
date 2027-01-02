@@ -20,8 +20,31 @@ fun sharedTextTitle(text: String, fallback: String = "Shared note"): String {
         .map { it.trim() }
         .firstOrNull { it.isNotEmpty() }
         ?: return fallback
-    return firstLine.take(60)
+    return capCodePoints(firstLine, 60)
 }
+
+/** Code-point-safe cap: never splits a surrogate pair the way
+ *  [String.take] can at the boundary. */
+fun capCodePoints(text: String, maxCodePoints: Int): String {
+    if (text.codePointCount(0, text.length) <= maxCodePoints) return text
+    return text.substring(0, text.offsetByCodePoints(0, maxCodePoints))
+}
+
+/** Backstop cap for text arriving from another app (share sheet).
+ *  Generous — a long article share fits — but a hostile or buggy
+ *  sender cannot hand the vault an unbounded note. Composer-typed
+ *  text never passes through here and is never truncated. */
+const val MAX_SHARED_TEXT_CODE_POINTS: Int = 100_000
+
+/** Share-sheet text intake bound (see [MAX_SHARED_TEXT_CODE_POINTS]). */
+fun capSharedText(text: String): String = capCodePoints(text, MAX_SHARED_TEXT_CODE_POINTS)
+
+/** Backstop cap for one SEND_MULTIPLE image batch. */
+const val MAX_SHARED_IMAGE_BATCH: Int = 20
+
+/** Dedupe (first occurrence wins) and cap a shared batch. */
+fun <T> capSharedBatch(items: List<T>, max: Int = MAX_SHARED_IMAGE_BATCH): List<T> =
+    items.distinct().take(max)
 
 /** Body stored for a share capture: trimmed shared text, verbatim otherwise. */
 fun sharedTextBody(text: String): String = text.trim()
@@ -32,6 +55,9 @@ fun sharedTextBody(text: String): String = text.trim()
  *  title fetch — the link title stays empty, desktop's AI
  *  extraction fills it on the desktop side. */
 data class SharedWebLink(val url: String, val domain: String)
+
+/** Max standalone-URL length accepted as a web capture. */
+const val MAX_SHARED_LINK_URL_CHARS: Int = 2048
 
 /**
  * Conservative standalone-URL detection for text intake: the first
@@ -47,6 +73,9 @@ fun sharedTextWebLink(text: String): SharedWebLink? {
         .firstOrNull { it.isNotEmpty() }
         ?: return null
     if (line.any { it.isWhitespace() }) return null
+    // Same URL bound as the Local API link intake: an over-long
+    // "URL" line stays a note instead of a web capture.
+    if (line.length > MAX_SHARED_LINK_URL_CHARS) return null
     val lower = line.lowercase()
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
     val afterScheme = line.substring(line.indexOf("://") + 3)

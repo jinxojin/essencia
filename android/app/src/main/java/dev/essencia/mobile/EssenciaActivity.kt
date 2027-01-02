@@ -306,11 +306,21 @@ class EssenciaActivity : ComponentActivity() {
         return path
     }
 
+    /**
+     * Shared text, consumed once like the mode/autostart extras:
+     * reading it strips it from the live intent, so a configuration
+     * change or process restore re-running onCreate with the same
+     * intent never re-seeds (and re-saves) the same share. Bounded
+     * by [dev.essencia.mobile.capture.capSharedText].
+     */
     private fun extractSharedText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null
-        return intent.getStringExtra(Intent.EXTRA_TEXT)
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        return text
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+            ?.let { dev.essencia.mobile.capture.capSharedText(it) }
     }
 
     /** Capture mode from tile/notification/hotkey extras, or the
@@ -368,12 +378,17 @@ class EssenciaActivity : ComponentActivity() {
         }
     }
 
-    /** Shared image URIs from SEND / SEND_MULTIPLE image intents. */
+    /**
+     * Shared image URIs from SEND / SEND_MULTIPLE image intents,
+     * consumed once (the stream extra is stripped, so a recreate
+     * never re-imports the same batch) and bounded/deduped by
+     * [dev.essencia.mobile.capture.capSharedBatch].
+     */
     private fun extractImageUris(intent: Intent?): List<Uri> {
         if (intent == null) return emptyList()
         val type = intent.type ?: return emptyList()
         if (!type.startsWith("image/")) return emptyList()
-        return when (intent.action) {
+        val uris = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(
                 IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java),
             )
@@ -384,5 +399,7 @@ class EssenciaActivity : ComponentActivity() {
             ) ?: emptyList()
             else -> emptyList()
         }
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        return dev.essencia.mobile.capture.capSharedBatch(uris)
     }
 }
