@@ -265,6 +265,314 @@ fn legacy_v5_sync_database_gains_every_missing_column() {
     }
 }
 
+/// Ids of the rows seeded into the v9 fixture vault.
+struct V9Seed {
+    device: DeviceId,
+    note: EntityId,
+    voice: EntityId,
+    trashed: EntityId,
+    tombstone: EntityId,
+    task: EntityId,
+    event: EntityId,
+    collection: EntityId,
+}
+
+/// Builds a vault exactly as v0.7.1 left it: migrations 0001–0009
+/// (byte-identical in v0.7.1 and current HEAD; 0010 is the only
+/// schema delta since) stamped `user_version = 9`, with the
+/// representative rows a real vault carries — an AI-enriched note
+/// with tags/link/collection membership, a pre-diarisation voice
+/// tape, a trashed capture, a sync tombstone, a linked task, an
+/// event, a sync log entry, a paired device, vault meta and a
+/// local embedding. FTS rows are seeded by hand because at v9 the
+/// index is maintained transactionally by the store, not triggers.
+fn seed_v9_vault(path: &std::path::Path) -> V9Seed {
+    let conn = Connection::open(path).unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    for (version, sql) in MIGRATIONS.iter().take_while(|(v, _)| *v <= 9) {
+        conn.execute_batch(sql).unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+    }
+
+    let seed = V9Seed {
+        device: DeviceId::generate(),
+        note: EntityId::new(),
+        voice: EntityId::new(),
+        trashed: EntityId::new(),
+        tombstone: EntityId::new(),
+        task: EntityId::new(),
+        event: EntityId::new(),
+        collection: EntityId::new(),
+    };
+    let device = seed.device.to_string();
+    let hlc = Hlc::new(1_700_000_000_000, 3).encode();
+    let ai_hlc = Hlc::new(1_700_000_060_000, 0).encode();
+
+    conn.execute(
+        "INSERT INTO captures (capture_id, source_id, kind, title, summary, body,
+             created_at, ai_status, hlc, origin_device, ai_hlc, ai_origin_device)
+         VALUES (?1, 'local', 'note', 'Upgrade note', 'seeded summary',
+             'seeded before tape speakers', '2026-12-20T09:00:00', 'done',
+             ?2, ?3, ?4, ?3)",
+        params![seed.note.to_string(), hlc, device, ai_hlc],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO captures (capture_id, source_id, kind, title, body,
+             audio_duration, audio_path, transcript, created_at, ai_status,
+             hlc, origin_device, audio_asset)
+         VALUES (?1, 'local', 'voice', 'Tape before speakers', '',
+             '0:42', '/vault/audio/tape.wav', 'hello from the tape',
+             '2026-12-20T10:00:00', 'done', ?2, ?3, 'audio-hash-1')",
+        params![seed.voice.to_string(), hlc, device],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO captures (capture_id, source_id, kind, title, body,
+             created_at, hlc, origin_device, deleted_at)
+         VALUES (?1, 'local', 'note', 'In the trash', 'restore me',
+             '2026-12-19T09:00:00', ?2, ?3, '2026-12-21T09:00:00')",
+        params![seed.trashed.to_string(), hlc, device],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO captures (capture_id, source_id, kind, title, body,
+             created_at, hlc, origin_device, deleted)
+         VALUES (?1, 'local', 'note', 'Tombstone', 'deleted on a peer',
+             '2026-12-18T09:00:00', ?2, ?3, 1)",
+        params![seed.tombstone.to_string(), hlc, device],
+    )
+    .unwrap();
+    for tag in ["upgrade", "migration"] {
+        conn.execute(
+            "INSERT INTO capture_tags (capture_id, tag) VALUES (?1, ?2)",
+            params![seed.note.to_string(), tag],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO capture_links (capture_id, url, title, domain, position)
+         VALUES (?1, 'https://example.com/upgrade', 'Upgrade', 'example.com', 0)",
+        params![seed.note.to_string()],
+    )
+    .unwrap();
+    // Active captures only, mirroring the v9 search visibility rule.
+    conn.execute(
+        "INSERT INTO captures_fts (capture_id, title, summary, body, transcript,
+             image_caption, tags, links)
+         VALUES (?1, 'Upgrade note', 'seeded summary',
+             'seeded before tape speakers', '', '', 'migration upgrade',
+             'https://example.com/upgrade Upgrade example.com')",
+        params![seed.note.to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO captures_fts (capture_id, title, summary, body, transcript,
+             image_caption, tags, links)
+         VALUES (?1, 'Tape before speakers', '', '', 'hello from the tape',
+             '', '', '')",
+        params![seed.voice.to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO capture_embeddings (capture_id, model_id, content_hash, dims, vec)
+         VALUES (?1, 'seed-model', 'hash-1', 2, ?2)",
+        params![seed.note.to_string(), vec![0u8; 8]],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tasks (task_id, source_id, title, due_at, status,
+             capture_id, hlc, origin_device)
+         VALUES (?1, 'local', 'Verify the upgrade', '2026-12-22T09:00:00',
+             'upcoming', ?2, ?3, ?4)",
+        params![seed.task.to_string(), seed.note.to_string(), hlc, device],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO events (event_id, source_id, title, time_label, location,
+             hlc, origin_device)
+         VALUES (?1, 'local', 'Release day', 'Fri 09:00', 'Desk', ?2, ?3)",
+        params![seed.event.to_string(), hlc, device],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO collections (collection_id, source_id, name, kind,
+             hlc, origin_device)
+         VALUES (?1, 'local', 'Upgrades', 'manual', ?2, ?3)",
+        params![seed.collection.to_string(), hlc, device],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO collection_captures (collection_id, capture_id) VALUES (?1, ?2)",
+        params![seed.collection.to_string(), seed.note.to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO sync_events (event_id, entity_kind, entity_id, op, hlc,
+             device_id, payload_json)
+         VALUES (?1, 'capture', ?2, 'upsert', ?3, ?4, '{\"sealed\":true}')",
+        params![
+            EntityId::new().to_string(),
+            seed.note.to_string(),
+            hlc,
+            device
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO paired_devices (device_id, label, x25519_public)
+         VALUES (?1, 'Desktop', ?2)",
+        params![DeviceId::generate().to_string(), vec![7u8; 32]],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO vault_meta (key, value) VALUES ('device_label', 'Pixel')",
+        [],
+    )
+    .unwrap();
+    seed
+}
+
+fn table_exists(conn: &Connection, table: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'index') AND name = ?1",
+        params![table],
+        |row| row.get::<_, i64>(0),
+    )
+    .unwrap()
+        > 0
+}
+
+#[test]
+fn v9_vault_upgrades_to_v10_with_data_intact_and_reopens_idempotently() {
+    let path = temp_db_path("v9-to-v10-upgrade");
+    let seed = seed_v9_vault(&path);
+
+    // The fixture really is a pre-0010 vault.
+    {
+        let conn = Connection::open(&path).unwrap();
+        let user_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(user_version, 9);
+        assert!(!table_exists(&conn, "speaker_profiles"));
+        assert!(!table_exists(&conn, "tape_segments"));
+    }
+
+    // First open with the current store runs only migration 0010.
+    {
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 10);
+        for object in [
+            "speaker_profiles",
+            "tape_segments",
+            "idx_speaker_profiles_active",
+            "idx_tape_segments_capture_cluster",
+        ] {
+            assert!(table_exists(&db.conn, object), "{object} missing at v10");
+        }
+        for table in ["speaker_profiles", "tape_segments"] {
+            let count: i64 = db
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0, "{table} starts empty");
+        }
+
+        // Seeded captures survive with stamps, tags, links, membership.
+        let note = db.capture(&seed.note).unwrap().unwrap();
+        assert_eq!(note.title, "Upgrade note");
+        assert_eq!(note.body, "seeded before tape speakers");
+        assert_eq!(note.tags, vec!["upgrade", "migration"]);
+        assert_eq!(note.links.len(), 1);
+        assert_eq!(note.links[0].url, "https://example.com/upgrade");
+        assert_eq!(note.collection_ids, vec![seed.collection.clone()]);
+        assert_eq!(note.stamp.device, seed.device);
+        assert_eq!(note.ai_stamp.device, seed.device);
+        let voice = db.capture(&seed.voice).unwrap().unwrap();
+        assert_eq!(voice.transcript.as_deref(), Some("hello from the tape"));
+        assert_eq!(voice.audio_asset.as_deref(), Some("audio-hash-1"));
+        // Trash and tombstone states are preserved, not resurrected.
+        let trashed = db.capture_raw(&seed.trashed).unwrap().unwrap();
+        assert_eq!(trashed.trashed_at.as_deref(), Some("2026-12-21T09:00:00"));
+        assert!(db.capture(&seed.tombstone).unwrap().is_none());
+        assert!(
+            db.capture_raw(&seed.tombstone)
+                .unwrap()
+                .unwrap()
+                .stamp
+                .deleted
+        );
+        assert_eq!(db.list_captures(10).unwrap().len(), 2);
+        // The v9 FTS index still answers after the upgrade.
+        assert_eq!(db.search("seeded", 10).unwrap().len(), 1);
+        assert_eq!(db.search("tape", 10).unwrap().len(), 2);
+
+        // Task, event, collection, sync log, pairing, meta, embedding.
+        let tasks = db.list_tasks(10).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, seed.task);
+        assert_eq!(tasks[0].capture_id.as_ref(), Some(&seed.note));
+        let events = db.list_space_events(10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, seed.event);
+        let collections = db.list_collections(10).unwrap();
+        assert_eq!(collections.len(), 1);
+        assert_eq!(collections[0].id, seed.collection);
+        assert_eq!(db.event_count().unwrap(), 1);
+        assert_eq!(db.meta("device_label").unwrap().as_deref(), Some("Pixel"));
+        for table in ["paired_devices", "capture_embeddings"] {
+            let count: i64 = db
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1, "{table} row lost in upgrade");
+        }
+
+        // The new tables are usable against the pre-existing tape:
+        // a Voice ID profile plus a segment referencing the v9 capture.
+        db.conn
+            .execute(
+                "INSERT INTO speaker_profiles (id, display_name, is_self, embedding_blob)
+                 VALUES ('profile-1', 'Me', 1, ?1)",
+                params![vec![1u8; 16]],
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO tape_segments (capture_id, seq, start_ms, end_ms,
+                     cluster_id, speaker_profile_id, speaker_label, text)
+                 VALUES (?1, 0, 0, 42000, 0, 'profile-1', 'Me', 'hello from the tape')",
+                params![seed.voice.to_string()],
+            )
+            .unwrap();
+    }
+
+    // Reopen: no migration re-runs and nothing is duplicated or lost.
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), 10);
+    assert_eq!(db.list_captures(10).unwrap().len(), 2);
+    assert_eq!(
+        db.capture(&seed.note).unwrap().unwrap().title,
+        "Upgrade note"
+    );
+    for table in ["speaker_profiles", "tape_segments", "sync_events"] {
+        let count: i64 = db
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 1, "{table} changed across reopen");
+    }
+    drop(db);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn capture_round_trips_with_tags() {
     let mut db = db();
