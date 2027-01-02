@@ -114,6 +114,7 @@ fun SettingsScreen(
     // Setup guide (ADR-0108 phase 4): Settings > About reopens the
     // first-install tour in revisit mode (scaffold-owned).
     onOpenSetupGuide: () -> Unit,
+    inboundSyncTick: Int = 0,
 ) {
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
@@ -296,6 +297,7 @@ fun SettingsScreen(
                             onOpenLocalModels = {
                                 onPageChange(SettingsPage.LocalModels.name)
                             },
+                            inboundSyncTick = inboundSyncTick,
                         )
                         SettingsPage.Storage -> SettingsStoragePage(
                             storage = storage,

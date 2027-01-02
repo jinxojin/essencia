@@ -54,6 +54,7 @@ import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.TapeKindPreference
+import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -88,6 +89,7 @@ internal fun SettingsTapePage(
     tapeKindDefault: TapeKindPreference,
     onTapeKindDefaultChange: (TapeKindPreference) -> Unit,
     onOpenLocalModels: () -> Unit,
+    inboundSyncTick: Int = 0,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -109,7 +111,7 @@ internal fun SettingsTapePage(
     var enrollStatus by remember { mutableStateOf<String?>(null) }
     var recordSample by remember { mutableStateOf(false) }
 
-    LaunchedEffect(core, refreshTick) {
+    LaunchedEffect(core, refreshTick, inboundSyncTick) {
         profiles = withContext(Dispatchers.IO) {
             runCatching { core?.listSpeakerProfiles().orEmpty() }.getOrDefault(emptyList())
         }
@@ -183,6 +185,7 @@ internal fun SettingsTapePage(
                 EnrollOutcome.DISAGREE -> "The samples disagree. Record a new sample."
                 else -> {
                     refreshTick++
+                    AutoSync.schedule(context)
                     if (result.skipped > 0) {
                         "Enrolled from ${result.inliers} of ${result.total} samples " +
                             "(${result.skipped} skipped)."
@@ -224,6 +227,7 @@ internal fun SettingsTapePage(
             enrollBusy = false
             enrollStatus = if (outcome.isSuccess) {
                 refreshTick++
+                AutoSync.schedule(context)
                 "Voice sample enrolled."
             } else {
                 "Could not save the sample. Try again."
@@ -531,6 +535,7 @@ internal fun SettingsTapePage(
                             } else {
                                 renameTarget = null
                                 refreshTick++
+                                AutoSync.schedule(context)
                             }
                         }
                     },
@@ -574,7 +579,7 @@ internal fun SettingsTapePage(
                             return@AdwButton
                         }
                         scope.launch {
-                            withContext(Dispatchers.IO) {
+                            val result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     currentCore.deleteSpeakerProfile(
                                         id = target.id,
@@ -584,6 +589,9 @@ internal fun SettingsTapePage(
                             }
                             forgetTarget = null
                             refreshTick++
+                            if (result.isSuccess) {
+                                AutoSync.schedule(context)
+                            }
                         }
                     },
                 )

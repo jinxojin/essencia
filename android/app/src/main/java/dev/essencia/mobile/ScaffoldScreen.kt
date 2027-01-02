@@ -1196,6 +1196,7 @@ internal fun EssenciaScaffoldScreen(
                             processor.fallbackToStableEngine()
                         },
                         onReleaseLiteRtDriver = { processor.releaseLiteRtDriver() },
+                        inboundSyncTick = inspectorState.inboundSyncTick,
                     )
                 }
             }

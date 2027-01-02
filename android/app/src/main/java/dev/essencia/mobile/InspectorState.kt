@@ -2,6 +2,7 @@ package dev.essencia.mobile
 
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.essencia.mobile.home.CaptureProcessor
@@ -37,6 +38,12 @@ internal class InspectorState(
     /** Inspector parity context (ADR-0086): linked tasks and derived
      *  smart-collection state, resolved over the whole workspace. */
     var inspectorContext by mutableStateOf<InspectorContextFfi?>(null)
+
+    /** Monotonic counter bumped when an inbound AutoSync batch applies
+     *  peer writes, so open Tape/Settings views refresh speaker chips
+     *  and Voice ID profiles live without closing. */
+    var inboundSyncTick by mutableIntStateOf(0)
+        private set
 
     /**
      * Local API mutations (ADR-0106): the foreground service debounces
@@ -84,7 +91,7 @@ internal class InspectorState(
      */
     fun registerInboundListener(handleProvider: () -> CoreHandle?) {
         AutoSync.setInboundUpdateListener {
-            if (handleProvider() == null) return@setInboundUpdateListener
+            val handle = handleProvider() ?: return@setInboundUpdateListener
             scope.launch {
                 try {
                     processor.refreshNotes()
@@ -93,6 +100,16 @@ internal class InspectorState(
                     // Foreground sync trashes move the Library Trash
                     // pill count (2026-12-23 sweep).
                     processor.refreshTrashedNotes()
+                    val openId = fetchedNote?.id
+                    if (openId != null && session.notes.none { it.id == openId }) {
+                        val refreshed = withContext(Dispatchers.IO) {
+                            handle.getCapture(openId)
+                        }
+                        if (fetchedNote?.id == openId) {
+                            fetchedNote = refreshed
+                        }
+                    }
+                    inboundSyncTick++
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

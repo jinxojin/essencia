@@ -48,6 +48,11 @@ Reading guidance:
   `essencia_core::tape_ask` excerpt selection + tape prompt + `[MM:SS]`
   citation parser, additive UniFFI, and the Mobile Ask Vault seek
   citations; Slice 1 = Steps 0–4 + 6, Step 5 open).
+- `0114` — Voice ID and Tape Segments Bidirectional Sync (zero-migration
+  `("collection", "speaker_profile:<id>")` log encoding,
+  `Capture.tape_segments` in the AI dual-stamp group, convergent `is_self`
+  tie-breaker, tombstone voiceprint zeroing, FK-safe out-of-order segment
+  apply).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -164,3 +169,4 @@ Reading guidance:
 | [0111](0111-meeting-mode-phase-1.md) | Meeting/Tape Mode Phase 1 Slice A — streaming chunked WAV reader, Map-Reduce pipeline, additive chunked whisper C ABI (cancel/progress callbacks), streaming blob ingest + `save_meeting_note`; §8 mobile fast entries, §9 Tape Mode (canonical `tape` tag + `meeting` read-compat, marker-agnostic `TapeKind` classifier, four Map/Reduce variants on one `key_points` schema, pure-timestamp marker emphasis, retained Android IDs); zero new deps, zero migrations, zero wire changes | accepted (2026-12-28); slices 1 and 3 shipped on mobile, desktop mirror (Slice C) open |
 | [0112](0112-tape-speaker-diarization-voice-id.md) | Tape Speaker Diarization, Local Voice ID, and Settings > Tape — shared `0010_tape_speakers.sql`, pure `essencia_core::diarization`, CRUD stores + UniFFI, `TapeKindPreference`, live `Settings > Tape` (`Default tape type` + `Saved voices`); `sherpa-onnx` + WeSpeaker ResNet34-LM selected for Slice 2 (`CAM++` rejected); zero new deps, zero wire changes | accepted (2026-12-30); Slice 1 implemented |
 | [0113](0113-tape-aware-ask-vault-and-ask-this-tape.md) | Tape-Aware Ask Vault & Ask This Tape — pure `essencia_core::tape_ask` (excerpt scoring/selection, `TAPE_ASK_SYSTEM_PROMPT`, `[MM:SS]` citation parser), additive UniFFI (`selectTapeExcerptForAsk`/`buildTapeAskPrompt`/`extractCitedTimestampsMs`), and the Mobile Ask Vault upgrade (targeted tape excerpts + `[n] Title · MM:SS` seek citations); Prompt v3.3, Guards A–C, and migrations untouched | accepted (2026-12-30); Slice 1 (Steps 0–4 + 6) implemented, Step 5 + desktop mirror open |
+| [0114](0114-voice-id-and-tape-segments-sync.md) | Voice ID and Tape Segments Bidirectional Sync — zero-migration `("collection", "speaker_profile:<id>")` log encoding, `Capture.tape_segments` in the AI dual-stamp group (`None` preserves, `Some([])` clears), convergent `is_self` winner rule, tombstone voiceprint zeroing, FK-safe out-of-order segment apply, WeSpeaker model-space caveat | accepted (2027-01-02); Mobile core + golden vectors landed (ADR-0114 / Desktop ADR-0014) |

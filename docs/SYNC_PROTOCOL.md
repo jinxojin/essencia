@@ -65,9 +65,13 @@ sync_events(seq PK, event_id UNIQUE, entity_kind, entity_id, op, hlc,
 * Plaintext: the serialized domain record (compact JSON in v1; a binary codec is
   a v2 concern).
 
-Entity kinds: `capture`, `task`, `event`, `collection`.
+Entity kinds: `capture`, `task`, `event`, `collection`, `sync_prefs`, `speaker_profile`.
 Ops: `upsert`, `delete` (tombstone; the record still carries `deleted=true`).
 Tags travel inside the capture record, so a tag edit is a capture upsert.
+To keep `0008_sync_columns.sql`'s `CHECK` constraint unchanged,
+`speaker_profile` rows are stored in `sync_events` as
+`("collection", "speaker_profile:<id>")` via the shared
+`encode_log_kind_and_id` and `decode_log_kind_and_id` helpers (ADR-0114).
 
 ## 4. Ordering and conflicts
 
@@ -99,9 +103,13 @@ this rule; the desktop must call the same function rather than re-deriving it.
 
 Captures carry a second, independent stamp for the AI field group
 (ADR-0005): the event header's `ai_hlc`/`ai_device` govern `summary`,
-`transcript`, `image_caption`, `ai_status`, and `ai_discarded_image`;
+`transcript`, `image_caption`, `ai_status`, `ai_discarded_image`, and
+`tape_segments` (ADR-0114);
 all other capture fields (including `tags`, `links`, `collection_ids`,
-`trashed_at`, `audio_asset`) follow the user stamp. `audio_path` is a
+`trashed_at`, `audio_asset`) follow the user stamp. `tape_segments`
+uses `#[serde(default, skip_serializing_if = "Option::is_none")]`: legacy
+`None` preserves existing local turns, while `Some(vec![])` clears turns
+explicitly on re-transcribe. `audio_path` is a
 device-local locator stripped from sealed payloads (peers fetch the
 blob by `audio_asset` and resolve their own path). A header with `ai_hlc = 0` means
 never-enriched (legacy stamp). Enrichment-only events carry the existing
@@ -110,6 +118,16 @@ with desktop (2026-12-10): `created_label` and task `priority` are
 local-only and never synced; manual collection membership travels as
 `collection_ids` in the capture payload; smart membership is derived
 per device, never synced.
+
+`speaker_profile` rows follow LWW on `(hlc, device_id)`. Only one active
+profile holds the `is_self` slot: concurrent offline self-enrollments
+resolve via `incoming_wins_self_slot`, comparing `(hlc, device_id, id)`
+so both peers converge identically regardless of delivery order. Deleted
+`speaker_profile` tombstones clear `embedding_b64 = ""` and
+`is_self = false` before sealing and force `embedding_blob = X''` and
+`is_self = 0` on receipt. If a `capture` arrives before a referenced
+`speaker_profiles` row, `speaker_profile_id` falls back to `NULL` while
+preserving `speaker_label`, `cluster_id`, `start_ms`, `end_ms`, and `text`.
 
 ## 5. Batches and cursors
 
@@ -151,8 +169,12 @@ in this order, which is what makes hand-delivered batches a valid test:
    in the same transaction as the row and log writes.
 
 Local writes go through `save_capture` / `delete_capture` / `save_task` /
-`save_space_event` / `save_collection`, which tick the clock, write the row, and
-append the log entry in one step — a UI can never write a row without an event.
+`save_space_event` / `save_collection` / `save_speaker_profile` /
+`rename_speaker_profile` / `delete_speaker_profile` /
+`remember_speaker_voice` / `replace_tape_segments_synced` /
+`rename_tape_speaker` / `merge_tape_speakers`, which tick the clock,
+write the row, and append the log entry in one step — a UI can never
+write a row without an event.
 
 ## 6. Transports (M2) — ADR-0003 hierarchy
 

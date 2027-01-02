@@ -795,3 +795,19 @@ connected. Evidence: `docs/DEVICE_VERIFICATION.md` Results log,
 - [ ] **Phone 3a Flip-to-Record & `GlyphService` spike (WS5):**
   `adb devices -l` was empty during Batch 1. Static audit complete;
   re-run the read-only ADB checks once a Phone 3a is connected.
+
+### v0.8.1 — Batch 4 Voice ID & tape segment sync (2027-01-02)
+
+- [x] **Core Voice ID & `tape_segments` bidirectional sync (ADR-0114):**
+  Zero-migration `("collection", "speaker_profile:<id>")` log encoding,
+  `Capture.tape_segments` in the AI dual-stamp group (`None` preserves
+  local turns, `Some(vec![])` clears), convergent `is_self` winner rule
+  (`incoming_wins_self_slot`), tombstone voiceprint zeroing, FK-safe
+  out-of-order segment apply, stamped engine methods, FFI routing, and
+  regenerated `sync-vectors-v1.json`.
+- [x] **Docs & parity register:** ADR-0114, Desktop ADR-0014,
+  `docs/decisions/README.md`, `docs/SYNC_PROTOCOL.md`, and
+  `docs/DESIGN_SYNC.md` (retired device-local Voice ID note; logged
+  Desktop PR #25/#27 mirrors `4a05307`).
+- [ ] **Mobile `iroh_transport.rs` receiver `stats.blob_failed`:**
+  Deferred while Muse's PR stack is open.

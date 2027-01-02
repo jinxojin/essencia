@@ -102,6 +102,7 @@ internal fun ScaffoldInspectorHost(
         CaptureInspectorSheet(
             note = inspectorNote,
             speakerModelsKey = speakerModelsKey,
+            inboundSyncTick = inspectorState.inboundSyncTick,
             engineAvailability = engineAvailability,
             processing = processor.processingNoteId == inspectorNote.id,
             // Queue membership (2026-12-27): a capture waiting in the

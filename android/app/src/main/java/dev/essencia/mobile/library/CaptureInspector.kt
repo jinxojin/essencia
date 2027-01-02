@@ -122,6 +122,7 @@ import dev.essencia.mobile.search.AskAnswerActions
 import dev.essencia.mobile.search.AskChatTurn
 import dev.essencia.mobile.search.AskTurn
 import dev.essencia.mobile.search.TapeAskHandoff
+import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -636,6 +637,9 @@ fun CaptureInspectorSheet(
     // Speaker-model availability key from ScaffoldScreen so "Save voice"
     // refreshes immediately when models are installed or removed.
     speakerModelsKey: Any? = null,
+    // Monotonic tick bumped by InspectorState when inbound peer sync
+    // applies changes, so Tape speaker chips refresh live.
+    inboundSyncTick: Int = 0,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -759,7 +763,15 @@ fun CaptureInspectorSheet(
         liveTranscript = note.transcript
     }
 
-    LaunchedEffect(tapeSpeakerCore, note.id, tapeTick, note.transcript, note.aiStatus, processing) {
+    LaunchedEffect(
+        tapeSpeakerCore,
+        note.id,
+        tapeTick,
+        note.transcript,
+        note.aiStatus,
+        processing,
+        inboundSyncTick,
+    ) {
         tapeSegments = withContext(Dispatchers.IO) {
             runCatching { tapeSpeakerCore?.listTapeSegments(note.id).orEmpty() }
                 .getOrDefault(emptyList())
@@ -820,6 +832,7 @@ fun CaptureInspectorSheet(
                     speakerMenuCluster = null
                     tapeTick++
                     onTapeTranscriptUpdated?.invoke(updated)
+                    AutoSync.schedule(context)
                 },
                 onFailure = {
                     speakerError = "Rename failed. Try again."
@@ -875,6 +888,7 @@ fun CaptureInspectorSheet(
                     speakerMenuCluster = null
                     tapeTick++
                     onTapeTranscriptUpdated?.invoke(updated)
+                    AutoSync.schedule(context)
                 },
                 onFailure = {
                     speakerError = "Could not save this voice. Try again."
@@ -901,6 +915,7 @@ fun CaptureInspectorSheet(
                     speakerMenuCluster = null
                     tapeTick++
                     onTapeTranscriptUpdated?.invoke(updated)
+                    AutoSync.schedule(context)
                 },
                 onFailure = {
                     speakerError = "Merge failed. Try again."
