@@ -116,9 +116,11 @@ keep `theme/Tokens.kt` verified against it via unit test.)*
 - **Motion:** Crisp, short ease-out transitions (`120–180ms`); zero bouncy
   overshoot; instant snap when system reduced-motion is enabled. Recorded
   exceptions: critically-damped token springs for the capture composer's
-  shrink/dock motion (ADR-0051–0064) and the processing card's 3s orbiting
-  border loop (ADR-0066) — both read animation values in the draw phase
-  only, never per-frame recomposition.
+  shrink/dock motion (ADR-0051–0064) and the Library processing card's 3s
+  orbiting border loop (ADR-0066) — both read animation values in the draw
+  phase only, never per-frame recomposition. The inspector processing
+  telemetry card keeps only its static 1dp border; its hairline progress
+  bar is the single motion cue.
 
 ## 3. Mobile UX patterns
 

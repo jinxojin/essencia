@@ -369,10 +369,13 @@ fun EssenciaIndeterminateProgressBar(
  * tabular counter on top, honest hairline progress below. [progress]
  * non-null renders the determinate [EssenciaProgressBar]; null renders
  * [EssenciaIndeterminateProgressBar] (single-step stages, not-yet-polled
- * runs). Essential Yellow carries progress — the hairline fill plus the
- * ADR-0066 orbiting comet while [active]; the [onStop] control stays
- * calm monochrome (never a second Execute). [fixedOrbitPhase] /
- * [fixedProgressPhase] pin both animations for Paparazzi goldens.
+ * runs). Essential Yellow carries progress — the 2dp hairline fill is the
+ * single motion cue inside the card (matching Desktop 1:1); the card keeps
+ * only its calm static 1dp border (yellow-tinted while [active],
+ * `dividerSubtle` when queued). `processingOrbitBorder` stays on Library
+ * cards. The [onStop] control stays calm monochrome (never a second
+ * Execute). [fixedProgressPhase] pins the hairline sweep for Paparazzi
+ * goldens.
  */
 @Composable
 fun EssenciaProcessingCard(
@@ -382,16 +385,12 @@ fun EssenciaProcessingCard(
     active: Boolean,
     onStop: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    fixedOrbitPhase: Float? = null,
     fixedProgressPhase: Float? = null,
 ) {
     val colors = EssenciaTheme.colors
     val stopShape = RoundedCornerShape(ADW_BUTTON_RADIUS)
     AdwBoxedList(
-        modifier = modifier.processingOrbitBorder(
-            active = active,
-            fixedPhase = fixedOrbitPhase,
-        ),
+        modifier = modifier,
         borderColor = if (active) {
             colors.essentialYellow.copy(alpha = 0.25f)
         } else {

@@ -128,6 +128,19 @@ read there, never restate from memory).
 
 ## Log
 
+- **2027-01-02**: Pre-tag visual consistency sweep. Mobile
+  `EssenciaProcessingCard` retires `processingOrbitBorder` and keeps the
+  calm static 1dp border (yellow-tinted while active, `dividerSubtle`
+  when queued) so the 2dp hairline is the single motion cue inside the
+  card, matching Desktop 1:1; `processingOrbitBorder` stays on Library
+  cards. Desktop fixes: shrink `icon_label_button` width (new
+  `icon_label_button_fill` for stretched/fixed-width callers), audio seek
+  rail elapsed/remaining colors swapped to yellow/surface_raised,
+  Inspector `Original` no longer shows an orphan top divider, `Overview |
+  Ask` segments stretch full width and center, `Tape` labels in Related
+  rows and Library cards, Library previews clamp to a lead line + 180
+  chars, and the `New tape` action moved from the filter rail to the
+  Library header bar. Goldens re-recorded; COMPONENTS/PRODUCT notes synced.
 - **2027-01-02**: Telemetry strip polish on both shells (no wire,
   schema, prompt, or dependency change): mobile emits `transcribe`
   progress only when Whisper actually runs and both shells emit a

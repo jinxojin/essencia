@@ -388,9 +388,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `EssenciaProgressBar` when `progress` is known, otherwise
   `EssenciaIndeterminateProgressBar`), and a compact monochrome Stop
   (36dp visual inside the 48dp target) — never Essential Yellow;
-  progress carries the yellow (hairline fill + ADR-0066 orbit while
-  `active`). `fixedOrbitPhase` / `fixedProgressPhase` pin both
-  animations for goldens. Stage copy is the shared contract
+  progress carries the yellow. The 2dp hairline is the single motion cue
+  inside the card (matching Desktop 1:1); the card keeps only a calm
+  static 1dp border (`essentialYellow` @ 0.25 while `active`,
+  `dividerSubtle` when queued) — `processingOrbitBorder` stays on Library
+  cards. `fixedProgressPhase` pins the hairline for goldens. Stage copy
+  is the shared contract
   (`inspectorProcessingDisplay`, desktop `inspector_processing_display`):
   stage names match case-insensitively; the generic `processing` tick
   (emitted after Whisper, before Stage 2) and the single-step stages
@@ -543,8 +546,9 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   once in `EssenciaActivity` so a relaunch never double-starts.
 - **Library filter parity (no `"All"` pill).** The Library top pill row
   lists kind pills (`Image`, `Note`, `Voice`, `Web`), `Tape`,
-  `Collections`, and `Trash` (Desktop: kind pills, `Tape`, and
-  `Record tape`). Unfiltered is the default when no pill is active, and
+  `Collections`, and `Trash` (Desktop: kind pills and `Tape`, with the
+  `New tape` action in the Library header bar). Unfiltered is the default
+  when no pill is active, and
   tapping an active kind pill toggles it off. The empty state offers a
   **Show all** CTA that clears the active kind filter. The `Tape` pill
   matches `note.tags` containing the canonical `tape` or the legacy

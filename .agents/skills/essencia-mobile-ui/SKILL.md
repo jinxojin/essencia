@@ -493,7 +493,8 @@ default, and tapping an active kind pill toggles it off.
   falling down the right flank; ADR-0066) and the inspector shows
   its processing telemetry strip card (`EssenciaProcessingCard`:
   stage verb + tabular counter + honest hairline + calm monochrome
-  Stop, orbiting yellow border while active),
+  Stop; calm static yellow-tinted 1dp border — the hairline is the
+  single motion cue inside the card),
   image/voice cue (image tap → full-screen viewer: pinch zoom
   1–5×, drag pan clamped to the image edges, double-tap toggles
   fit/2.5×, back arrow or system Back closes; voice → inline player
@@ -549,7 +550,8 @@ default, and tapping an active kind pill toggles it off.
   while the capture is queued or processing, the telemetry strip
   card (`EssenciaProcessingCard`, 2027-01-01) takes the same slot —
   stage verb + tabular counter + honest hairline + calm monochrome
-  Stop, orbiting yellow border while active; the Stop dequeues the
+  Stop; calm static yellow-tinted 1dp border — the hairline is the
+  single motion cue inside the card; the Stop dequeues the
   capture, cancels the run cooperatively, and reveals Process with
   no layout shift. The Share / Edit / Trash row (equal-weight
   Secondary buttons) stays visible but disabled while processing.

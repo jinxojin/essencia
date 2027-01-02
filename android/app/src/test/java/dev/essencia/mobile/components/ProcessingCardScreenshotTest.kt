@@ -22,8 +22,9 @@ import org.junit.Test
  * ADR-0009 goldens for the inspector processing telemetry strip
  * (docs/COMPONENTS.md §4): determinate + indeterminate + queued
  * states across the three palettes, and the truncation-law guard at
- * 1.3x font scale. Both animations are phase-pinned — infinite
- * transitions render nondeterministically in goldens.
+ * 1.3x font scale. The hairline sweep is phase-pinned — infinite
+ * transitions render nondeterministically in goldens; the card border is
+ * static.
  */
 class ProcessingCardScreenshotTest {
 
@@ -49,7 +50,6 @@ class ProcessingCardScreenshotTest {
                         progress = 0.25f,
                         active = true,
                         onStop = {},
-                        fixedOrbitPhase = 0.14f,
                     )
                 }
             }
@@ -72,7 +72,6 @@ class ProcessingCardScreenshotTest {
                         progress = 0.25f,
                         active = true,
                         onStop = {},
-                        fixedOrbitPhase = 0.14f,
                     )
                 }
             }
@@ -95,7 +94,6 @@ class ProcessingCardScreenshotTest {
                         progress = null,
                         active = true,
                         onStop = {},
-                        fixedOrbitPhase = 0.14f,
                         fixedProgressPhase = 0.35f,
                     )
                 }
@@ -113,7 +111,7 @@ class ProcessingCardScreenshotTest {
                         .background(EssenciaTheme.colors.background)
                         .padding(EssenciaSpacing.md),
                 ) {
-                    // Queued: quiet bare track, no orbit, no motion.
+                    // Queued: quiet bare track, static border, no motion.
                     EssenciaProcessingCard(
                         label = "Queued",
                         counter = null,
@@ -152,8 +150,7 @@ class ProcessingCardScreenshotTest {
                             progress = 0.5f,
                             active = true,
                             onStop = {},
-                            fixedOrbitPhase = 0.14f,
-                        )
+                            )
                     }
                 }
             }
