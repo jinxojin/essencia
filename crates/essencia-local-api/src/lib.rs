@@ -132,6 +132,27 @@ const HANDLER_TIMEOUT: Duration = Duration::from_secs(30);
 /// roughly twice this value even if a handler never yields.
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Pause before retrying after a failed `accept`. Transient accept
+/// failures (a peer aborting mid-handshake, momentary fd exhaustion
+/// under a connection burst) must not kill the server: the listener
+/// stays open and the loop retries, but the pause keeps a persistent
+/// failure from busy-spinning. Shutdown still wins between retries,
+/// delayed by at most this much.
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+
+/// One `accept` outcome for the serve loop: the accepted pair, or
+/// `None` after backing off on error so the caller retries instead
+/// of terminating the server on a transient failure.
+async fn accepted_or_backoff<T>(accepted: std::io::Result<T>, backoff: Duration) -> Option<T> {
+    match accepted {
+        Ok(pair) => Some(pair),
+        Err(_) => {
+            tokio::time::sleep(backoff).await;
+            None
+        }
+    }
+}
+
 /// Collapse an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, seen when
 /// a dual-stack listener accepts an IPv4 peer) to its IPv4 form, so
 /// the LAN allowlist and the per-peer cap see one identity per peer.
@@ -363,8 +384,15 @@ impl LocalApiServer {
             loop {
                 tokio::select! {
                     accepted = listener.accept() => {
-                        let Ok((stream, peer)) = accepted else {
-                            break;
+                        // One failed accept (aborted handshake,
+                        // transient EMFILE) is not a dead listener:
+                        // back off briefly and keep serving. Existing
+                        // connections are unaffected and free their
+                        // fds as they finish.
+                        let Some((stream, peer)) =
+                            accepted_or_backoff(accepted, ACCEPT_ERROR_BACKOFF).await
+                        else {
+                            continue;
                         };
                         // LAN allowlist first: a disallowed peer is
                         // closed before it can consume a permit or
@@ -749,5 +777,24 @@ mod tests {
         let _all: Vec<PeerPermit> = (0..MAX_CONNECTIONS_PER_PEER)
             .map(|_| limiter.try_acquire(peer).expect("slot after full release"))
             .collect();
+    }
+
+    #[tokio::test]
+    async fn accept_error_backs_off_instead_of_terminating() {
+        // A transient accept failure yields no connection but waits
+        // out the backoff, so the serve loop retries at a bounded
+        // rate instead of breaking (or busy-spinning).
+        let backoff = Duration::from_millis(20);
+        let started = std::time::Instant::now();
+        let failed: std::io::Result<()> =
+            Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted));
+        assert!(accepted_or_backoff(failed, backoff).await.is_none());
+        assert!(started.elapsed() >= backoff);
+        // The next, successful accept passes straight through.
+        assert_eq!(
+            accepted_or_backoff(Ok(7), backoff).await,
+            Some(7),
+            "a recovered listener serves again"
+        );
     }
 }

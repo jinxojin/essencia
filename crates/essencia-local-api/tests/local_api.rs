@@ -2572,3 +2572,102 @@ async fn per_peer_connection_cap_refuses_the_ninth_connection() {
         drive.abort();
     }
 }
+
+#[tokio::test]
+async fn blank_task_status_is_rejected_and_schema_bounds_advertised() {
+    let ws = workspace();
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        all_scopes(),
+        None,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // A completed task: an explicit blank status must be 400 on
+    // create and on update, never a silent reopen.
+    let task_created = json_request(
+        addr,
+        Method::POST,
+        "/v1/tasks",
+        json!({"title": "t", "status": "completed"}),
+    )
+    .await;
+    assert_eq!(task_created.status(), StatusCode::CREATED);
+    let task_id = body_json(&task_created)["id"].as_str().unwrap().to_string();
+    for blank in ["", "  "] {
+        let blank_create = json_request(
+            addr,
+            Method::POST,
+            "/v1/tasks",
+            json!({"title": "t", "status": blank}),
+        )
+        .await;
+        assert_eq!(blank_create.status(), StatusCode::BAD_REQUEST);
+        let blank_patch = json_request(
+            addr,
+            Method::PATCH,
+            &format!("/v1/tasks/{task_id}"),
+            json!({"status": blank}),
+        )
+        .await;
+        assert_eq!(blank_patch.status(), StatusCode::BAD_REQUEST);
+    }
+    let tasks = body_json(&get(addr, "/v1/tasks?status=all").await);
+    assert_eq!(tasks["items"][0]["status"], "completed");
+
+    // tools/list advertises the enforced caps as maxLength/maxItems.
+    let list = mcp_post(
+        addr,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        None,
+    )
+    .await;
+    let tools = body_json(&list)["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let props = |name: &str| {
+        tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"].clone()
+    };
+    let create_capture = props("create_capture");
+    assert_eq!(create_capture["title"]["maxLength"], 500);
+    assert_eq!(create_capture["body"]["maxLength"], 65536);
+    assert_eq!(create_capture["tags"]["maxItems"], 32);
+    assert_eq!(create_capture["tags"]["items"]["maxLength"], 64);
+    assert_eq!(create_capture["links"]["maxItems"], 32);
+    assert_eq!(
+        create_capture["links"]["items"]["properties"]["url"]["maxLength"],
+        2048
+    );
+    assert_eq!(
+        create_capture["links"]["items"]["properties"]["title"]["maxLength"],
+        500
+    );
+    assert_eq!(
+        create_capture["links"]["items"]["properties"]["domain"]["maxLength"],
+        253
+    );
+    assert_eq!(create_capture["collection_ids"]["maxItems"], 32);
+    assert_eq!(create_capture["created_at"]["maxLength"], 19);
+    assert_eq!(props("create_task")["title"]["maxLength"], 500);
+    assert_eq!(props("create_task")["due_label"]["maxLength"], 120);
+    assert_eq!(props("create_task")["due_at"]["maxLength"], 19);
+    assert_eq!(props("update_task")["due_label"]["maxLength"], 120);
+    assert_eq!(props("update_task")["due_at"]["maxLength"], 19);
+    assert_eq!(
+        props("update_capture")["links"]["items"]["properties"]["url"]["maxLength"],
+        2048
+    );
+    assert_eq!(props("update_capture")["tags"]["maxItems"], 32);
+    assert_eq!(props("create_collection")["name"]["maxLength"], 120);
+    assert_eq!(props("rename_collection")["name"]["maxLength"], 120);
+    assert_eq!(props("get_blob")["hash"]["maxLength"], 64);
+    assert_eq!(props("search")["q"]["maxLength"], 256);
+    assert_eq!(props("list_captures")["tag"]["maxLength"], 64);
+    assert_eq!(props("list_captures")["since"]["maxLength"], 19);
+    server.shutdown().await.unwrap();
+}
