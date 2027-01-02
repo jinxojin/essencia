@@ -11,13 +11,18 @@ The activity persists identity (device secret + vault key + endpoint
 secret AES-GCM-wrapped under an Android Keystore key, see
 `identity/DeviceIdentityStore.kt`) and opens the on-disk workspace DB
 (`filesDir/essencia.db`). The shell is the desktop-IA app (For You /
-Library / Search / Settings, ADR-0013) with on-device AI processing
-(model packs in Settings > Local Models, automatic foreground queue —
-ADR-0008/0010). "Pair device" opens the QR pairing screen (show our
-`ESSA2:` code (ESSA1 decode-compatible) / scan theirs via ZXing, fingerprint confirm, peer list
-+ unpair — ADR-0007); "Sync now" starts the foreground
-`sync/SyncService` (notification + Cancel + multicast lock) against
-the first paired device. Share-sheet text/image capture, a Quick
+Library / Search / Settings, ADR-0013).
+It runs on-device AI processing, Tape Mode, offline Voice ID
+(`sherpa-onnx`), Ask Vault, and inline Tape Ask.
+It also supports opt-in custom OpenAI-compatible endpoints,
+passphrase-sealed `.essencia-key` vault-key backups, and a Local
+API/MCP server.
+Completed captures show a monochrome **Reprocess** split button with
+one-time overrides in the inspector.
+"Pair device" opens the QR pairing screen (show our `ESSA2:` code,
+scan theirs via ZXing, confirm fingerprint, list or unpair devices).
+"Sync now" starts foreground `sync/SyncService` and dials all paired
+devices over LAN or Tailscale. Share-sheet text/image capture, a Quick
 Settings tile, the Essential Key / volume / power gestures all feed
 the capture pipelines: gesture screenshot combos and the assistant
 power button open the **native system overlay composer**
@@ -36,14 +41,14 @@ this machine has no KVM, so no emulator verification exists. For
 release signing secrets and tag-driven builds, see
 [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-## Verified toolchain (this machine, 2026-12-10)
+## Verified toolchain (this machine, 2027-01-02)
 
 | Component | Version | Source |
 |---|---|---|
 | JDK | Temurin 21.0.13.1+2 | user-local tarball install (`~/opt/jdk-21` here; system JDK 21 on other machines) |
-| Gradle | 8.13 (wrapper) | `gradle-wrapper.properties` |
-| Android Gradle Plugin | 8.13.2 | root `build.gradle.kts` |
-| Kotlin | 2.4.21 (+ Compose compiler plugin) | root `build.gradle.kts` |
+| Gradle | 9.9.4 (wrapper) | `gradle-wrapper.properties` |
+| Android Gradle Plugin | 9.5.3 | root `build.gradle.kts` |
+| Kotlin | 2.5.0 (+ Compose compiler plugin) | root `build.gradle.kts` |
 | Compose BOM | 2025.09.00 | `app/build.gradle.kts` |
 | compileSdk / targetSdk / minSdk | 36 / 36 / 31 | `app/build.gradle.kts` |
 | NDK | 28.2.13676358 (r28c) | sdkmanager `ndk;28.2.13676358` |
@@ -128,12 +133,12 @@ Git ignores both output trees, and the build regenerates them — never hand-edi
 ## Notes / known scaffold specifics
 
 - The UniFFI Kotlin bindings need **JNA**
-  (`net.java.dev.jna:jna:5.14.0@aar` in `app/build.gradle.kts`).
+  (`net.java.dev.jna:jna:5.19.1@aar` in `app/build.gradle.kts`).
 - **Lint:** `app/lint.xml` suppresses `NewApi` *only* for the generated
   `uniffi/**` tree — the bindings probe `java.lang.ref.Cleaner` with
   `Class.forName` and a JNA fallback, so the guards cover the API-33 calls.
   Do not broaden the suppression.
-- **Kotlin 2.4 + UniFFI:** the Rust error field carries the name `text` (not
+- **Kotlin 2.5 + UniFFI:** the Rust error field carries the name `text` (not
   `message`), because generated `val message` collides with
   `Throwable.message` — see `crates/essencia-core/src/ffi/`.
 - **Privacy:** `allowBackup=false`, `fullBackupContent` +

@@ -147,7 +147,7 @@ on-device no-speech check found a Tape-path gap — fixed same day in
   lands in Search prefilled, and Edit → Save persists title/body
   (blank title keeps the old title; Cancel discards).
 
-## Models — Settings > Local Models (ADR-0081/0082/0083/0084; page renamed from "Local AI" 2026-12-21, internal name `SettingsLocalAiPage` unchanged)
+## Models — Settings > Local Models (ADR-0081/0082/0083/0084; page renamed from "Local AI" 2026-12-21, internal name `SettingsLocalModelsPage`)
 
 The page is now five cards — **Text/Vision model** (Lite `Qwen3.5-0.8B Q6_K` on llama.cpp / Recommended `Gemma 4 E2B` `.litertlm` on LiteRT-LM / custom file tiers, engine derived from the selected file via `engineForModelFile`), **Speech recognition** (Whisper), **Semantic search** (`multilingual-e5-small-q8`), **Engine check & diagnostics** (Run check + Details holding the processing switches and advanced engine configuration), and **Custom import & storage** (`.gguf`/`.litertlm`/`.bin`). The preset card, "Model packs" box, and presets section were removed in the 2026-12-21 simplification; items marked *(historical)* passed against the pre-simplification UI — re-verify on the current cards next finger pass.
 
@@ -199,12 +199,15 @@ The page is now five cards — **Text/Vision model** (Lite `Qwen3.5-0.8B Q6_K` o
   old build, upgrade → the previously active model stays active with
   the same effective models; bench summary carried over. (Legacy
   "My models" preset UI removed 2026-12-21 — re-verify against the
-  current tier rows on next upgrade test.)
+  current tier rows on next upgrade test. Note: **SQLite `v9 → v10`
+  schema upgrade** is now automated by `store_tests.rs` in PR #23.)
 - [ ] **Delete referenced custom**: delete a file used by a preset →
   confirm lists the preset/slots; slots clear; Active models shows
   “None”, and a file deleted outside the app shows “(missing)”.
   (Presets removed 2026-12-21 — re-verify the equivalent on the
-  Active model card's custom tier rows.)
+  Active model card's custom tier rows. Streaming download/import caps
+  are now automated by `ModelDownloaderTest.kt` and `ModelImportTest.kt`
+  in PR #22.)
 - [x] **Rename/delete preset** *(historical — presets section removed
   2026-12-21)*: duplicate name rejected inline;
   deleting the active preset falls back to the last builtin pack.
@@ -245,7 +248,23 @@ The page is now five cards — **Text/Vision model** (Lite `Qwen3.5-0.8B Q6_K` o
   or processing capture, then Move it to Trash. Expected: Stop halts
   the job and the capture lands in Trash. The late AI commit guard
   (`cancelled` / `trashed_at.is_some()`) discards the result, and the
-  tombstone syncs to the paired device.
+  tombstone syncs to the paired device. *(Core late-commit guard and
+  stale `tape_segments` preservation are automated in `CaptureProcessorTest.kt`
+  and `transport_tests.rs`; keep this row for end-to-end peer sync.)*
+
+## Inspector Reprocess & Share-Sheet Refresh (v0.8.1)
+
+- [ ] **Inspector `[ Reprocess | ▾ ]` split button & one-time override sheet**:
+  open an incomplete capture (shows Execute Yellow `[ Process | ▾ ]` +
+  compact Edit / Share / Trash icons) and a completed capture (shows calm
+  monochrome Secondary `[ Reprocess | ▾ ]`). Tap `▾`, pick a one-time
+  engine / re-transcribe audio / Tape type override, confirm global
+  `Settings > Local Models` defaults stay unchanged, and verify Stop
+  leaves the previously completed capture and its speaker chips intact.
+- [ ] **Live Share-sheet refresh & auto-process**: share text (and a
+  shared image) into Essencia while the Library is open. Expected: the
+  new capture appears immediately in-memory without manually reopening,
+  and auto-process triggers when enabled.
 
 ## Local API — Settings > Local API (ADR-0105)
 
@@ -382,17 +401,16 @@ next `tools/list`.
 
 ## Release builds
 
-- [ ] **Minified release APK smoke** (ADR-0077): install the signed
-  release APK over the debug install (`adb install -r` preserves
-  data only with the same signature — a fresh signed release is a
-  different signer than local debug builds, so expect a one-time
-  uninstall/reinstall), launch, capture, process, pair/sync.
-  R8 must not have stripped UniFFI/JNA/ZXing entry points.
+- [x] **Minified release APK smoke** (ADR-0077): verified v0.8.0 Gate F
+  production upgrade on Nothing Phone 3a (`ef33e67`, signed `79a57ea1`,
+  `12%` janky frames, `132 MB` PSS, `0` secrets). R8 preserved
+  UniFFI/JNA/ZXing/LiteRT-LM/sherpa-onnx entry points.
 
 ## Results log
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2027-01-02 | `v0.8.0` (`ef33e67`, signed `79a57ea1`) | Nothing Phone 3a | Gate F production-upgrade **pass** | `12%` janky frames, `132 MB` PSS, `0` secrets; R8 release APK upgrade verified. |
 | 2027-01-01 | `8bef0e2` on top of `812776a` (tape-path no-speech fix + harness `transcribe_error` surfacing; debug APK `dev.essencia.mobile.debug` rebuilt ~16:40, arm64-v8a) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Finding 1 fix re-verification: silent-tape no-speech **pass**; Tape suite **4/4**; C4 triage closed as debug-Compose first-composition cost (no tuning); `dev.essencia.mobile` untouched | **Fix:** bracket-only tape transcripts now take the deterministic fallback before `run_meeting_map_reduce` (`pipeline.rs` meeting branch): on-device 5 s silent WAV with `tags=tape` → `ai_status=fallback`, `transcribe_error=no_speech` (harness now serializes `timings.transcribe_error`), `stage2_attempts=0`, `tape_kind=null`, title `Voice memo (no speech detected)`, `tags=[tape]`, no stored transcript (the `[BLANK_AUDIO]` marker leaks nowhere), 6.7 s vs the 37.8 s hallucinating pre-fix run; `0` engine-switch warnings, `0` FATAL/ANR; Tape suite 4/4 (`tools/device_bench/runs/20270101-164814`). Host: `cargo fmt --check` + clippy `-D warnings` clean, workspace tests 585 pass / 0 fail / 2 ignored (+3 pinning tests: bare `[BLANK_AUDIO]`, `[00:00] [BLANK_AUDIO]` with body markers, spoken-words-after-marker), `:app:testDebugUnitTest` + `:app:lintDebug` + `:app:assembleDebug` BUILD SUCCESSFUL. **C4 triage (5 min, per handout):** per-tab `dumpsys gfxinfo framestats` isolation of the smoke sweep (taps 38% Library / 83% Settings / 17% For You, Search skipped) — Library re-tap clean (1 frame, 9 ms); the jank is the **first composition** of Settings (132/140 ms frames) and For You (99/87 ms frames), CPU-side (GPU 3–9 ms). Logcat during tab switches: `0` StrictMode/disk/SQLite violations; every new setup code path since `ea46d41` (`SettingsTapePage` +787, `VaultKeyBackup` +1050, `SettingsSyncPage` +208) runs on `Dispatchers.IO`; the `ForYouScreen` diff is UI polish only. Verdict: debug-Compose first-composition cost on the ~60-item vault (7–11 frames per switch — small denominator), not a main-thread I/O regression → no tuning per handout; **v0.8.1: Compose Baseline Profile + tab pre-warming (logged in TASKS.md)**. Release vault (`v10701`, 2026-12-28 11:39) untouched; harness run temp files removed. |
 | 2027-01-01 | `1315f16` + release-docs `fc950a7` (debug APK `dev.essencia.mobile.debug` built 15:30, arm64-v8a) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Part 2 connected-device closeout: Gate B C0/C0/C1/C2/C5/C6 pass, **C4 fail**; Gate B2/C3 llama.cpp 7/7 + LiteRT-LM 6/6 + Tape 4/4, `0` FATAL/ANR; no-speech fallback: voice-note path honest, **Tape path fail**; `dev.essencia.mobile` untouched | Gate B: cold C4 `9/19` (47%), warm re-run `8/23` (34%), force-stop re-run `8/21` (38%), settled re-run `8/24` (33%) — a reproducible ~8 janky frames per 3-tap tab sweep (50th pct 11–19 ms, 90th 129–150 ms, GPU 3–4 ms = CPU-side, not GPU-bound; last C4 pass 2026-12-26 at `ea46d41`; open finding for the maintainer — triaged 2027-01-01 in the `8bef0e2` row above). C5 `164705–180107 KB` PSS, C2/C6 `0`. Gate B2/C3: the default suite follows the app's selected engine (LiteRT-LM on this vault), so the llama.cpp prefix-cache pair needs `--model qwen3.5-0.8b-q6` — with it, cold miss → RAM hit → disk hit after force-stop (260 ms prefill), every `attempts=1`. No-speech: 5 s silent 16 kHz mono WAV via `DEBUG_CAPTURE` — **voice-note path** passes (pre-LLM gate fires: title `No speech detected`, `stage2_attempts=0`, no LLM narration) but **tape path fails** (`tags=tape` → `is_meeting` → `run_meeting_map_reduce` returns before `pre_llm_non_speech_gate` at `pipeline.rs:672`, so whisper's non-empty `[BLANK_AUDIO]` marker narrates a fabricated `completed` summary and no `transcribe_error` label is recorded) — fixed same day in `8bef0e2`; `0` "LiteRT-LM fell back / Switch back to llama.cpp" warnings and `0` FATAL/ANR in both runs. Evidence: `tools/device_bench/runs/20270101-153750` (llama), `-154133` (litert), `-154441` (tape); silent-run JSONs `/tmp/opencode/silence-result.json`, `/tmp/opencode/silence-vn-result.json`. Release vault `dev.essencia.mobile` (`v10701`, last update 2026-12-28 11:39) untouched; run temp files removed from `/data/local/tmp` (pre-existing maintainer files left in place). |
 | 2027-01-01 | Pass 2 Stages 1–5 build range `620870d` → `1315f16` (+ Desktop `f2f3d97`); v0.8.0 release prep (Stage 6) | Host only — Phone 3a (`00143154F000085`) disconnected | Gate A (host): `cargo fmt --check`, clippy `-D warnings` (core/transport/inference/local-api/mobile-ffi), workspace tests 582 pass / 0 fail / 2 ignored, STE100 0 findings, `run_fixtures.py --self-test` pass, `:app:testDebugUnitTest` + `:app:lintDebug` + `:app:verifyPaparazziDebug` BUILD SUCCESSFUL. Stage 6 R8 audit: `assembleRelease` arm64-v8a (`app-release-unsigned.apk`, versionName 0.8.0 / versionCode 10800); ABI inventory pass — `lib/arm64-v8a/` carries `libessencia_mobile.so`, `libessencia_whisper.so`, `libc++_shared.so`, `libjnidispatch.so`, `libLiteRt.so` + `liblitert_jni.so` + `liblitertlm_jni.so`, `libsherpa-onnx-jni.so` (+ c-api/cxx-api + `libonnxruntime.so`), 0 `lib/x86_64/` entries; keep rules verified in DEX — `uniffi.**` 447 classes, `com.google.ai.edge.litertlm.**` 141, `com.k2fsa.sherpa.onnx.**` 135, `com.google.zxing.**` 316 + `CaptureActivity` originals kept, only 12 `$$ExternalSyntheticLambda` renames (no JNI/UniFFI targets); tracker scan 0 hits (firebase/gms/play/facebook/sentry/crashlytics/appsflyer/datatransport/mlkit) and no Play Dependency Info block (`0x504b4453`). Gate B `adb-smoke` + Gate B2/C3 fixture suites + on-device no-speech fallback: **skipped (device disconnected)**. Signing: unsigned local R8 build — signing handled by `.github/workflows/release.yml` on tag push; `dev.essencia.mobile` untouched. Pending Verification Backlog rows checked off per maintainer Pass 2 verification. |
@@ -555,7 +573,7 @@ Live ADB verification on `dev.essencia.mobile.debug` (serial `00143154F000085`, 
 
 Restoration: Tape filter toggled off; app left on Library. No permission, credential, or setting changes.
 
-### Option A — live Whisper chunking smoke gate (pending, phone disconnected)
+### Option A — live Whisper chunking smoke gate (resolved 2027-01-01)
 
 The transcript-fed tape bench (`--suite tape`) proves the Map-Reduce
 stages over stored text but never exercises the speech backend. The
@@ -574,10 +592,8 @@ one real take:
 | 4 | Inspect the result. | Transcript carries re-stamped `[MM:SS]` blocks (50 s interval restamping — `MEETING_TIMESTAMP_INTERVAL_MS = 50_000` — `format_chunked_transcript` shape); body keeps the user marker verbatim (ADR-0111 invariant 1); summary heading present with no raw stamps. |
 | 5 | Cancel pass: record another ~90 s take and tap Stop mid-transcribe. | Cancel lands between windows (`InferenceError::Cancelled`, never a generic failure); the honest fallback keeps the full transcript plus markers — no fabricated summary. |
 
-Verdict: **pending** — the phone was disconnected when this gate was
-documented, so no live evidence exists yet. Run the table on the next
-connected device and record the verdicts here (pass/skip per row, with
-logcat + DB-row evidence), then move the row into the Results log.
+Verdict: **resolved 2027-01-01** — see Pending Verification Backlog L42
+and the `2027-01-01` Results log rows above (`8bef0e2` / `1315f16`).
 
 ### Pass 1.1 polish — verification checklist (2026-12-30)
 

@@ -4,6 +4,30 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+### Features
+- Inspector **Reprocess** split button and compact action bar (`5aac28a`): completed captures show calm monochrome `Secondary` **Reprocess** while incomplete or fallback captures keep Essential Yellow **Process**; the right `▾` segment opens a one-time override sheet (engine, conditional re-transcribe audio, conditional Tape type) that never mutates `Settings > Local Models` defaults; Edit, Share, and trailing Trash collapse into compact `48.dp` icon buttons, and a `UiIcon.Edit` glyph matches Desktop (`AdwSplitButton`, `CaptureInspector.kt`, `ProcessOverride.kt`, `CaptureInspectorActionBarScreenshotTest.kt`).
+
+### Bug Fixes
+- Diarized non-speech speaker-label gate (`5aac28a`): short-circuit bracket-only Whisper transcripts (`[Music]`, `[Coughing]`, `[BLANK_AUDIO]`) *before* `sherpa-onnx` diarization, and strip leading `[MM:SS] <SpeakerLabel>:` / `[H:MM:SS] <SpeakerLabel>:` prefixes inside `is_non_speech_transcript` so diarized noise-only Tapes record `no_speech` with zero LLM calls and zero `tape_segments` (`CaptureProcessor.kt`, `pipeline.rs`, `pipeline_tests.rs`).
+- Stale `tape_segments` cleared on non-diarized re-transcribe (`ceaf688`): add `shouldClearStaleTapeSegments` so a successful `retranscribeAudio` run without new segments or a Tape non-speech fallback clears old speaker chips on `Dispatchers.IO`, while Stop preserves existing segments (`ProcessOverride.kt`, `CaptureProcessor.kt`, `CaptureProcessorTest.kt`).
+- Android share-sheet refresh and auto-process cancellation fix (`5aac28a`): consume pending shared text and image batches synchronously before launching save → `refreshNotes()` → `AutoSync.schedule()` → `maybeAutoProcess()` on the scaffold scope (`CaptureProcessorHelpers.kt`, `CaptureProcessorCompose.kt`).
+- Settings and For You first-composition jank reduction (`5aac28a`): move root Binder IPC and subpage-only preference reads out of frame 1 in `SettingsScreen.kt` and hoist regex/single-pass partition math in `ForYouData.kt` / `ForYouScreen.kt`.
+- Updater release safety and input hardening (`5aac28a`, `73d910c`): skip `prerelease: true` releases by default, trim parsed JSON fields and reject whitespace-only values, and match `.apk` / `arm64` / `.sha256` assets case-insensitively (`UpdateChecker.kt`, `UpdateCheckerTest.kt`).
+- Shared WAV sample decode (`a1b2606`, PR #21): share `decode_sample` and `sample_frame_bytes` across whole-file and chunk readers (fixing 8-bit PCM underflow below silence), fall back to remainder-to-EOF for declared-0 `data` chunks, saturate chunk walks, and guard zero-rate resampling (`wav.rs`).
+- Streaming model download and import caps (`28d2012`, PR #22): abort oversize downloads mid-stream before writing past expected size, validate `Content-Range` on HTTP 206 resumes, and cap `ModelImport.writeHeaderAndCopy` at `min(8 GiB, free - headroom)` (`ModelDownloader.kt`, `ModelImport.kt`, `ModelsController.kt`).
+- LAN discovery filtering before cap (`b4bf7ef`, PR #24): filter parseable, non-unspecified, non-zero-port TXT addresses before applying `MAX_ADDRS`, and drop port-0 resolved A/AAAA records (`lan_discovery.rs`).
+- Copy leftovers cleanup (`8a268e7`): align shortcut, Quick Settings tile, Library, and Tape recorder labels to plain STE-100 (`Start tape`), and replace the stale `(SetupScreen pattern)` comment (`strings.xml`, `LibraryScreen.kt`, `TapeRecorderSheet.kt`, `OnboardingCaptureStep.kt`).
+
+### Refactors
+- Typed `ThemeMode` enum and `ThemePrefs` single owner (`73d910c`): centralize `essencia_theme` prefs reads/writes (preserving `.commit()` on `icon_pack`) and palette resolution across `EssenciaActivity`, `OverlayComposeHost`, `EssenciaIcons`, `ScaffoldScreen`, `SettingsScreen`, and `SettingsAppearancePage` (`ThemePrefs.kt`, `ThemePrefsTest.kt`).
+- `ArchitectureRulesTest` guard hardening (`73d910c`): upgrade scanners to whole-file comment-stripped text (preserving string literals and line numbers), convert allowlists to verified relative paths, scan `home/CaptureProcessor*.kt`, and add 4 guard self-tests.
+- Oversized monolith splits (`a50316f`): zero-behavior-change splits of `tape.rs` → `tape/{mod,chunking,parsing,tests}.rs`, `CaptureProcessor.kt` → `CaptureProcessor{,Compose,Helpers,Diarization}.kt`, `ModelsController.kt` → `Models{Controller,UiState,CustomImport}.kt`, and `ScaffoldScreen.kt` → `Scaffold{Screen,InspectorHost,BottomDock}.kt`.
+- Internal `setup` / `LocalAi` / `Meeting*` → `settings` / `LocalModels` / `Tape*` identity renames (`dc1858f`, `8a268e7`): moved `dev.essencia.mobile.setup` → `settings`, renamed `TapeRecorderSheet`, `SettingsLocalModelsPage`, `TapeMapNotes` / `TapeReduceNotes`, `parse_tape_*_notes`, `assemble_tape_summary`, `run_tape_*`, `tape_fallback`, `isTapeNote`, `tapesComplete`, `TapeNotificationSpec`, `TapeOpenActivitySpec`, `TapeMarker`, `formatTapeTimestamp` (`TapeMarkers.kt`), and dropped the duplicate `meeting_tags` alias while preserving all upgrade-sensitive Android IDs and `"meeting"` read-compat.
+
+### Build, CI & Docs
+- SQLite `v9` → `v10` migration upgrade test fixture (`3ceb5dd`, PR #23): seed a `user_version = 9` vault with representative rows and verify upgrade to v10, data integrity, FTS, and idempotent reopen (`store_tests.rs`).
+- Reconciled `TASKS.md` M4 Desktop-mirror checkboxes, `docs/COMPONENTS.md`, `docs/DESIGN_SYNC.md` (device-local Voice ID note, LAN discovery convergence), `docs/DEVICE_VERIFICATION.md` (v0.8.0 Gate F pass row + Reprocess/share checks), `README.md`, `android/README.md`, and staged `v0.8.1` release drafts.
+
 ## [v0.8.0] — 2027-01-01
 
 ### Features

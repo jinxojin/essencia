@@ -95,10 +95,11 @@ You unlock this once. Future updates keep the permission.
 | :--- | :--- |
 | **Capture anywhere** | Open a capture overlay over any app with the Essential Key (Nothing phones), volume-down, Default Assistant, Quick Settings tile, widgets, or Android Share. Crop screenshots, add text, or hold to talk. |
 | **Essential Key remapper** | Remap single, hold, double, and triple presses to captures or system shortcuts. Toggle flashlight, cycle sound mode, toggle Do not disturb, open the camera, or open any app. |
-| **On-device AI** | Extracts titles, summaries, tags, OCR text, and dated tasks on-device by default. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP). An opt-in custom endpoint can run this work instead. |
-| **Hybrid Search & Ask Vault** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional multilingual embedding model for semantic search and 3-turn **Ask Vault** Q&A with tappable `[1]` source citations. Tape answers cite `[n] Title · MM:SS` and seek the player. |
+| **Tape Mode & Voice ID** | Capture long audio with crash-safe 5-second flushes and `[MM:SS]` markers. On-device AI classifies meetings, lectures, interviews, or general notes. Optional offline speaker separation labels speakers and matches enrolled voices. |
+| **On-device AI & Reprocess** | Extracts titles, summaries, tags, OCR text, and dated tasks on-device by default. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP). Opt-in custom endpoints work too. Tap **Reprocess** with one-time overrides inside any completed capture. |
+| **Hybrid Search & Ask** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional embedding model for semantic search and **Ask Vault** Q&A. Open the **Ask** tab inside any Tape for speaker-cited answers that seek playback. |
 | **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, Future, No date, and Past with manual due dates and 30-minute reminders. Organize captures in collections and export Markdown. |
-| **Encrypted P2P Sync** | Pair with [Essencia Desktop](https://github.com/jinxojin/essencia-desktop) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
+| **Encrypted P2P Sync & Backup** | Pair with [Essencia Desktop](https://github.com/jinxojin/essencia-desktop) or another phone via `ESSA2:` QR code over encrypted `iroh` QUIC. Export, restore, or rotate a passphrase-protected `.essencia-key` vault backup in **Settings > Sync**. |
 | **Local API & MCP** | Expose your phone's vault to desktop AI agents (`OpenCode`, `Claude Code`, `Codex`, `ChatGPT`, `Pi`, `Hermes`, `Antigravity`) over Streamable HTTP or REST. Read-only by default, with opt-in `write`, `update`, and `delete` scopes. |
 
 ---
@@ -126,6 +127,7 @@ On non-Nothing phones, trigger captures with Volume-down, Default Assistant, the
 - **Camera:** Open the camera app.
 - **Open app:** Pick any installed app to launch.
 - **Screenshot + text / voice:** Open the composer with a screenshot.
+- **Start tape:** Open Tape Mode and start capturing long audio.
 - **Open Essencia:** Jump straight to the app.
 - **Assistant:** Follow your configured Default Assistant action (single press only).
 - **None:** Ignore the press silently.
@@ -272,7 +274,7 @@ Read [`SECURITY.md`](SECURITY.md) for the full threat model and reporting proces
 ## Companion App & Roadmap
 
 - **[Essencia Desktop](https://github.com/jinxojin/essencia-desktop)** (Rust + Iced): Pairs with Essencia Mobile over encrypted LAN or Tailscale sync. It shares the same Rust core and database schema.
-- **Planned post-1.0:** Self-hosted `essencia-node` encrypted mailbox for offline async sync, and the Tape Mode desktop mirror (Slice C, ADR-0111).
+- **Planned post-1.0:** Self-hosted `essencia-node` encrypted mailbox for offline async sync.
 
 ---
 

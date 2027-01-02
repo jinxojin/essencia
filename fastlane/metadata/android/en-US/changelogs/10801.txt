@@ -1,0 +1,6 @@
+Essencia v0.8.1
+
+- Reprocess split button: Reprocess completed captures with one-time engine, re-transcribe, or Tape type overrides. Settings stay unchanged.
+- Compact toolbar: Edit, Share, and Trash sit beside Process or Reprocess on one row.
+- Silent Tapes: Noise-only audio skips speaker separation and stops invented summaries.
+- Fixes: Instant Share-sheet refresh, safer model download caps, WAV decoding fix, faster tabs, and stable-only updates.
