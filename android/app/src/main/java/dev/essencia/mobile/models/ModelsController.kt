@@ -8,7 +8,7 @@ import android.provider.MediaStore
 import androidx.compose.runtime.Stable
 import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.openableSizeBytes
-import dev.essencia.mobile.setup.formatBytes
+import dev.essencia.mobile.settings.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope

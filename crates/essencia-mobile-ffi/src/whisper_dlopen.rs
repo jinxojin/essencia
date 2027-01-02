@@ -231,7 +231,7 @@ unsafe extern "C" fn chunk_progress_trampoline(
 
 /// Meeting Mode (ADR-0111 Phase 1) transcription: windowed decode with
 /// cooperative cancel and per-window progress through `observer` — but only
-/// for recordings over [`MEETING_LONG_AUDIO_THRESHOLD_MS`]; short memos keep
+/// for recordings over [`TAPE_LONG_AUDIO_THRESHOLD_MS`]; short memos keep
 /// the proven whole-file legacy entry. Older facades (no chunked symbol) also
 /// fall back to the legacy entry (no windowed cancel/progress — Stop lands at
 /// the write guard instead). An observer-reported cancel surfaces as
@@ -246,7 +246,7 @@ pub(crate) fn whisper_facade_transcribe_chunked(
     use essencia_inference::InferenceError;
     // Short recordings: one legacy decode beats windowing + seam stitching.
     let long = match essencia_inference::wav::inspect_wav_duration_ms(wav_path) {
-        Ok(duration_ms) => duration_ms > essencia_inference::MEETING_LONG_AUDIO_THRESHOLD_MS,
+        Ok(duration_ms) => duration_ms > essencia_inference::TAPE_LONG_AUDIO_THRESHOLD_MS,
         Err(_) => false,
     };
     let facade = whisper_facade()?;

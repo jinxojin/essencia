@@ -45,11 +45,11 @@ HEADING_BY_KIND = {
 }
 
 TAPE_TAG = "tape"
-MEETING_TAG = "meeting"
+LEGACY_MEETING_TAG = "meeting"
 CLASSIFIER_EXCERPT_CHARS = 1800
 CLASSIFIER_HEAD_CHARS = 1200
 CLASSIFIER_TAIL_CHARS = 600
-MEETING_CHUNK_OVERLAP_CHARS = 300
+TAPE_CHUNK_OVERLAP_CHARS = 300
 MARKER_CHUNK_TOLERANCE_MS = 15_000
 MULTICHUNK_BENCH_BUDGET = 1800
 CLASSIFY_MAX_TOKENS = 24
@@ -280,7 +280,7 @@ def split_transcript_chunks(text: str, budget: int) -> list[str]:
         return []
     if budget <= 0:
         return [text]
-    carry_chars = min(MEETING_CHUNK_OVERLAP_CHARS, budget)
+    carry_chars = min(TAPE_CHUNK_OVERLAP_CHARS, budget)
     chunks: list[str] = []
     current = ""
     for line in [ln.strip() for ln in text.split("\n") if ln.strip()]:
@@ -698,7 +698,7 @@ def tape_tags(model_tags: list[str]) -> list[str]:
         tag = "-".join(lowered.split()).strip("-")
         if not tag or is_time_or_date_tag(tag) or tag in GENERIC_TAGS:
             continue
-        if tag.lower() in {MEETING_TAG, "meetings"}:
+        if tag.lower() in {LEGACY_MEETING_TAG, "meetings"}:
             continue
         if tag not in normalized:
             normalized.append(tag)

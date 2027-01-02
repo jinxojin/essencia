@@ -1,9 +1,9 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
-import dev.essencia.mobile.setup.VaultRecoveryLogic.ExportGate
-import dev.essencia.mobile.setup.VaultRecoveryLogic.RestorePlan
-import dev.essencia.mobile.setup.VaultRecoveryLogic.RotateEvent
-import dev.essencia.mobile.setup.VaultRecoveryLogic.RotationStep
+import dev.essencia.mobile.settings.VaultRecoveryLogic.ExportGate
+import dev.essencia.mobile.settings.VaultRecoveryLogic.RestorePlan
+import dev.essencia.mobile.settings.VaultRecoveryLogic.RotateEvent
+import dev.essencia.mobile.settings.VaultRecoveryLogic.RotationStep
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

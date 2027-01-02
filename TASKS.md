@@ -264,7 +264,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Stable llama.cpp / Experimental LiteRT-LM / Speech / Vision
   cards with automatic engine routing; preset-card, model-pack,
   and presets-section UI removed (`ModelsScreen` split into
-  `SettingsLocalAiPage` cards).
+  `SettingsLocalModelsPage` cards).
 - [x] Invisible disk tier for the `SYSTEM_PROMPT` prefix cache
   ✅ 2026-12-21: RAM → `cacheDir/prefix_cache/<key>.bin` → cold
   miss, safe llama-cpp-2 file APIs, deterministic schema/version-keyed
@@ -680,7 +680,7 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   Whisper chunking smoke gate documented in `docs/DEVICE_VERIFICATION.md`
   (pending — phone disconnected at write time).
 
-## v0.8.1 — Deferred symbol identity cleanup (files renamed 2026-12-31)
+## v0.8.1 — Symbol identity cleanup (files renamed 2026-12-31; symbols renamed 2027-01-02)
 
 The Safe File & Asset Identity Rename handout renamed files/modules and
 icons with zero behavioral change: `ic_brain*` → `ic_engine*` (Classic +
@@ -700,20 +700,37 @@ the shortcut/widget resources (`ic_shortcut_meeting*` →
 `widget_meeting_info.xml` → `widget_tape_info.xml`,
 `bg_widget_meeting_button.xml` → `bg_widget_tape_button.xml`,
 `widget_meeting_mark*.xml` → `widget_tape_mark*.xml`,
-`widget_meeting_stop*.xml` → `widget_tape_stop*.xml`). Symbol-level
-identity cleanup is deferred to v0.8.1 and intentionally NOT renamed
-here: package `dev.essencia.mobile.setup`, `SetupPage` +
-`SetupPage.LocalAi`, the `MeetingRecorderSheet` composable, the
-`MeetingFilterTest` / `MeetingNotificationSpecTest` class names,
-`MEETING_TAG`, `MEETING_SINGLE_PASS_CHARS`,
-`MEETING_LONG_AUDIO_THRESHOLD_MS`, `MEETING_CHUNK_OVERLAP_CHARS`,
-`MEETING_MAP_PROMPT` / `MEETING_REDUCE_PROMPT`, the `is_meeting` fields,
-`MeetingTileService`, `MeetingWidgetProvider`, `MeetingRecorderService`,
-`TapeKind::Meeting`, `EntityKind::SpaceEvent`, the `meeting_recording`
-notification channel ID, `android:shortcutId="meeting"`, the
-`SHORTCUT_MEETING` intent action, the `shortcut_meeting_*` /
-`widget_meeting_*` string names, the `widget_meeting_*` widget view IDs,
-the `meeting_01..08_*.txt` bench fixtures, and `tape_meeting.json`.
+`widget_meeting_stop*.xml` → `widget_tape_stop*.xml`).
+
+The v0.8.1 symbol cleanup finished the safe internal renames with zero
+behavior change: package `dev.essencia.mobile.setup` →
+`dev.essencia.mobile.settings`, `SetupPage` → `SettingsPage`,
+`SetupPage.LocalAi` → `SettingsPage.LocalModels`,
+`SettingsLocalAiPage` → `SettingsLocalModelsPage` (and its private
+host), `MeetingRecorderSheet` → `TapeRecorderSheet`, `MeetingFilterTest`
+→ `TapeFilterTest`, `MeetingNotificationSpecTest` →
+`TapeNotificationSpecTest`, `MEETING_TAG` → `LEGACY_MEETING_TAG` (still
+`= "meeting"` for read-compat), `MEETING_SINGLE_PASS_CHARS` →
+`TAPE_SINGLE_PASS_CHARS`, `MEETING_LONG_AUDIO_THRESHOLD_MS` →
+`TAPE_LONG_AUDIO_THRESHOLD_MS`, `MEETING_CHUNK_OVERLAP_CHARS` →
+`TAPE_CHUNK_OVERLAP_CHARS`, `MEETING_TIMESTAMP_INTERVAL_MS` →
+`TAPE_TIMESTAMP_INTERVAL_MS`, and `CapturePipelineInput.is_meeting` →
+`is_tape`.
+
+Intentionally untouched (must stay stable):
+- Frozen prompts in `crates/essencia-inference/src/prompt.rs`
+  (`MEETING_MAP_PROMPT`, `MEETING_REDUCE_PROMPT`, and schemas).
+- `EntityKind::SpaceEvent` wire format in `crates/essencia-core/`.
+- `TapeKind::Meeting` (valid Tape kind) and bench fixtures
+  (`meeting_01..08_*.txt`, `tape_meeting.txt`, `tape_meeting.json`,
+  `scripts/bench_out/`).
+- Android upgrade-safe identifiers: `MeetingTileService`,
+  `MeetingWidgetProvider`, `MeetingRecorderService`, the
+  `meeting_recording` notification channel ID,
+  `android:shortcutId="meeting"`, `SHORTCUT_MEETING`, `MODE_MEETING`,
+  `ACTION_MEETING`, SharedPreferences and DB keys, `"meeting"`
+  read-compat tag matching, `shortcut_meeting_*` / `widget_meeting_*`
+  string names, and `widget_meeting_*` widget view IDs.
 
 ### v0.8.1 — Perf follow-up: tab-switch jank (Gate B C4, 2027-01-01)
 

@@ -839,7 +839,7 @@ impl TransportHandle {
         // transcript through Map-Reduce; the context window sizes the
         // Map chunks. Progress is polled from the slot the observer fills;
         // the guard clears it even when this run fails or panics.
-        let is_meeting = capture
+        let is_tape = capture
             .tags
             .iter()
             .any(|tag| essencia_inference::is_tape_tag(tag));
@@ -851,7 +851,7 @@ impl TransportHandle {
             extra_instructions: engine_config.extra_instructions.clone(),
             temperature: engine_config.temperature,
             enable_reasoning: engine_config.enable_reasoning,
-            is_meeting,
+            is_tape,
             context_window_tokens: engine_config.n_ctx,
             // Transcript-fed runs (debug harness tape bench or Slice 2
             // speaker diarization): a precomputed or stored transcript rides
@@ -924,7 +924,7 @@ impl TransportHandle {
                 // `tape` tag always survives, even if a future tag path drops
                 // it. A legacy `meeting` tag already counts (read-compat), so
                 // it is never re-stamped alongside.
-                if is_meeting
+                if is_tape
                     && !updated
                         .tags
                         .iter()
@@ -953,7 +953,7 @@ impl TransportHandle {
                 enrichment.ai_status = out.ai_status.clone();
                 enrichment.ai_discarded_image = discard_image;
                 engine.enrich_capture(db, &enrichment)?;
-                if is_meeting
+                if is_tape
                     && (out.transcript.is_none()
                         || (ignore_existing_transcript && precomputed_transcript.is_none()))
                 {

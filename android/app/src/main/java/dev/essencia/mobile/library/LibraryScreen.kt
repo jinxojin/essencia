@@ -117,7 +117,7 @@ fun LibraryScreen(
     // sheet's preview producer, mirroring the capture share sheet).
     onShareCollectionMarkdown: (CollectionFfi) -> String? = { null },
     // Meeting entry (ADR-0111 Phase 1 Slice B): the secondary in-app
-    // recording surface — opens the scaffold's MeetingRecorderSheet.
+    // recording surface — opens the scaffold's TapeRecorderSheet.
     onOpenMeeting: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
@@ -307,7 +307,7 @@ fun LibraryScreen(
     // Meeting session readout for the floating Record a meeting/Open
     // meeting button (ADR-0111 Slice 5): a bounded 1 s tick ONLY while
     // the Meeting filter view is open — the effect dies with the view,
-    // mirroring MeetingRecorderSheet's open-scoped tick; nothing polls
+    // mirroring TapeRecorderSheet's open-scoped tick; nothing polls
     // idle.
     var meetingSessionActive by remember {
         mutableStateOf(MeetingRecorderService.isSessionActive())

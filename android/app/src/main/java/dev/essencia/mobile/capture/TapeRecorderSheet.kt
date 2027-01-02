@@ -134,7 +134,7 @@ fun canAddTapeMarker(
  * draft on disk for the scaffold's orphaned-draft recovery banner.
  */
 @Composable
-fun MeetingRecorderSheet(
+fun TapeRecorderSheet(
     scope: CoroutineScope,
     handle: CoreHandle?,
     processor: CaptureProcessor,

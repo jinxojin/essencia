@@ -15,7 +15,7 @@ import dev.essencia.mobile.openableDisplayName
  * LiteRT bundles belong to Text/Vision only. Returns the launch lambda
  * so callers keep their own busy/enable gating. Callers hoist this
  * above any modal sheet so the SAF result outlives the sheet. Used by
- * [dev.essencia.mobile.setup.SettingsLocalAiPage] and
+ * [dev.essencia.mobile.settings.SettingsLocalModelsPage] and
  * [dev.essencia.mobile.onboarding.OnboardingModelStep].
  */
 @Composable

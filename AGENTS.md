@@ -317,7 +317,7 @@ android/app/src/main/java/dev/essencia/mobile/
                              search-input mode, ADR-0016), AskVaultView,
                              AskVaultController, CoreAskVaultBackend, and
                              EmbeddingIndexer
-  setup/                     SettingsScreen: grouped menu (Appearance / Local
+  settings/                  SettingsScreen: grouped menu (Appearance / Local
                              Models / Capture / Storage / Sync / Local API /
                              About) with per-group drill-down detail pages,
                              desktop settings anatomy (ADR-0014); Trash, Models

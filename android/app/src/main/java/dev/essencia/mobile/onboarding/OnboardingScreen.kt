@@ -45,7 +45,7 @@ import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.models.ModelsController
-import dev.essencia.mobile.setup.VaultKeyActions
+import dev.essencia.mobile.settings.VaultKeyActions
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes

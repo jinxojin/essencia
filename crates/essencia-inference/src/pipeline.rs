@@ -35,7 +35,7 @@ use crate::prompt::{
     tape_map_prompt, tape_reduce_prompt,
 };
 use crate::tape::{
-    MEETING_SINGLE_PASS_CHARS, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG, TapeKind,
+    MeetingMapNotes, MeetingReduceNotes, TAPE_SINGLE_PASS_CHARS, TAPE_TAG, TapeKind,
     assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
     dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
     markers_for_chunks, merge_map_notes, normalize_tape_title, parse_meeting_map_notes,
@@ -301,7 +301,7 @@ pub struct CapturePipelineInput {
     /// classifier + Map-Reduce instead of one Stage 2 pass. Set by the
     /// shell from a capture tagged `tape` (canonical) or `meeting`
     /// (legacy spelling).
-    pub is_meeting: bool,
+    pub is_tape: bool,
     /// Engine context window in tokens, used to size Map chunks
     /// (`0` = engine default, treated as the smallest supported window).
     pub context_window_tokens: u32,
@@ -530,8 +530,8 @@ pub fn process_capture(
 /// [`process_capture`] plus cooperative cancellation and progress
 /// reporting (ADR-0111 Phase 1). The observer is consulted before every
 /// chunk and LLM call, and Meeting/Tape Mode classify + Map-Reduce runs
-/// whenever [`CapturePipelineInput::is_meeting`] is set or the transcript
-/// outgrows [`MEETING_SINGLE_PASS_CHARS`].
+/// whenever [`CapturePipelineInput::is_tape`] is set or the transcript
+/// outgrows [`TAPE_SINGLE_PASS_CHARS`].
 pub fn process_capture_with_hooks(
     input: &CapturePipelineInput,
     backend: &mut dyn InferenceBackend,
@@ -647,10 +647,10 @@ pub fn process_capture_with_hooks(
     // recording cannot fit one Stage 2 prompt, so classify it and
     // Map-Reduce it. The user's body markers stay untouched and the full
     // transcript travels in its own field.
-    let meeting = input.is_meeting
+    let meeting = input.is_tape
         || transcript
             .as_deref()
-            .is_some_and(|text| text.chars().count() > MEETING_SINGLE_PASS_CHARS);
+            .is_some_and(|text| text.chars().count() > TAPE_SINGLE_PASS_CHARS);
     if meeting {
         // Tape-path bracket-only no-speech gate: whisper's "[BLANK_AUDIO]"
         // (or "[Music] [silence]") marker carries no spoken words, and the

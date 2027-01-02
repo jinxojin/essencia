@@ -20,7 +20,7 @@ fn input(text: &str) -> CapturePipelineInput {
         extra_instructions: String::new(),
         temperature: EXTRACTION_TEMPERATURE,
         enable_reasoning: false,
-        is_meeting: false,
+        is_tape: false,
         context_window_tokens: 0,
         existing_transcript: None,
         tape_kind_override: None,
@@ -826,7 +826,7 @@ fn pipeline_telemetry_records_no_speech_on_empty_transcript() {
         reset_pipeline_telemetry();
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());
-        inp.is_meeting = true;
+        inp.is_tape = true;
         let mut backend = FakeBackend::new(vec![]);
         backend.transcript = Some(String::new());
         let out = process_capture(&inp, &mut backend, fixed_now());
@@ -852,7 +852,7 @@ fn pipeline_telemetry_records_no_speech_model_class() {
         reset_pipeline_telemetry();
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());
-        inp.is_meeting = true;
+        inp.is_tape = true;
         let mut backend = FakeBackend::new(vec![]);
         backend.transcript_error = Some(InferenceError::Unavailable(
             "no speech model selected".to_owned(),
@@ -879,7 +879,7 @@ fn pipeline_telemetry_records_wav_io_class() {
         reset_pipeline_telemetry();
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());
-        inp.is_meeting = true;
+        inp.is_tape = true;
         let mut backend = FakeBackend::new(vec![]);
         backend.transcript_error = Some(InferenceError::Io(
             "reading WAV file failed: /tmp/voice.wav".to_owned(),
@@ -1312,7 +1312,7 @@ impl PipelineObserver for RecordingObserver {
 
 fn meeting_input(text: &str) -> CapturePipelineInput {
     let mut inp = input(text);
-    inp.is_meeting = true;
+    inp.is_tape = true;
     inp.audio_path = Some("/tmp/meeting.wav".into());
     inp
 }
@@ -2241,7 +2241,7 @@ fn tape_run_reuses_stored_transcript_without_whisper() {
     // the output proves the backend ran.
     backend.transcript = Some("fresh whisper output".to_owned());
     let mut inp = input("[00:14] kickoff\n[02:15] budget\n[04:30] wrap");
-    inp.is_meeting = true;
+    inp.is_tape = true;
     inp.existing_transcript = Some(transcript.clone());
     let mut observer = RecordingObserver::new();
     let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);

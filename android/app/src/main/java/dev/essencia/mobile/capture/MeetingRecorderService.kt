@@ -49,7 +49,7 @@ import uniffi.essencia_core.CoreHandle
  * notification — while a pause freezes the text at "Paused · MM:SS" and
  * resuming rebases the chronometer so the paused gap never counts. (The
  * homescreen Tape widget runs its own screen-gated 1 Hz partial tick;
- * see MeetingWidgetTicker.) Unit-tested by MeetingNotificationSpecTest.
+ * see MeetingWidgetTicker.) Unit-tested by TapeNotificationSpecTest.
  */
 internal data class MeetingNotificationSpec(
     val contentText: String,
@@ -136,7 +136,7 @@ internal fun meetingOpenActivitySpec(): MeetingOpenActivitySpec = MeetingOpenAct
  * Meeting recording foreground service (ADR-0111 Phase 1 Slice B): owns
  * the [StreamingWavWriter] session, the IMPORTANCE_LOW
  * "meeting_recording" notification (Pause/Resume, Add marker, Stop
- * actions; the content intent reopens [MeetingRecorderSheet]), and the
+ * actions; the content intent reopens [TapeRecorderSheet]), and the
  * PARTIAL_WAKE_LOCK scoped strictly to the ACTIVE recording — taken when
  * recording starts, released on pause/stop/discard, never held while
  * paused, processing, or idle (ADR-0111 §6 battery honesty).

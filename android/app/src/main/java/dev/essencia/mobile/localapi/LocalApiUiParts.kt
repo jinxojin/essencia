@@ -38,7 +38,7 @@ import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.sanitizeTransportError
-import dev.essencia.mobile.setup.SettingsMonoPanel
+import dev.essencia.mobile.settings.SettingsMonoPanel
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -49,7 +49,7 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * gated service start/stop, the bind-mode pills, the live status
  * readout, the MCP endpoint copy block, the sensitive token clipboard
  * copy, and the Write/Update/Delete permissions toggles — used by
- * [dev.essencia.mobile.setup.SettingsLocalApiPage] and
+ * [dev.essencia.mobile.settings.SettingsLocalApiPage] and
  * [dev.essencia.mobile.onboarding.OnboardingMcpStep] so the two
  * surfaces never drift apart in copy or behavior.
  */

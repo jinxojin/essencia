@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +49,7 @@ internal fun ManageModelFilesGroup(
     // Text+projector bytes only (2026-12-23 audit): Whisper stays in
     // the Speech card's accounting. "Installed" means the whole Lite
     // pack (2026-12-24 audit): one model installed must not read as
-    // the pack being installed — [LocalAiPickerSheets] TextModelPickerSheet
+    // the pack being installed — [LocalModelsPickerSheets] TextModelPickerSheet
     // already uses `all` for the same pack.
     val liteInstalledModels = liteTextModels.filter { it.id in state.installedIds }
     val liteSize = liteTextModels.sumOf { it.sizeBytes }

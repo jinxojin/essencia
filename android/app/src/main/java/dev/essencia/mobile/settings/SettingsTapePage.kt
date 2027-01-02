@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

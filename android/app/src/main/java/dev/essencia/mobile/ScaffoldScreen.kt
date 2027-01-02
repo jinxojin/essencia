@@ -44,7 +44,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.MeetingRecorderController
 import dev.essencia.mobile.capture.MeetingRecorderService
-import dev.essencia.mobile.capture.MeetingRecorderSheet
+import dev.essencia.mobile.capture.TapeRecorderSheet
 import dev.essencia.mobile.capture.SherpaOnnxSpeakerDiarizer
 import dev.essencia.mobile.capture.StreamingWavWriter
 import dev.essencia.mobile.components.AdwButton
@@ -87,10 +87,10 @@ import dev.essencia.mobile.search.CoreAskVaultBackend
 import dev.essencia.mobile.search.CoreEmbeddingBackend
 import dev.essencia.mobile.search.EmbeddingIndexer
 import dev.essencia.mobile.search.SearchScreen
-import dev.essencia.mobile.setup.AppIconManager
-import dev.essencia.mobile.setup.SettingsScreen
-import dev.essencia.mobile.setup.SetupPage
-import dev.essencia.mobile.setup.VaultKeyActions
+import dev.essencia.mobile.settings.AppIconManager
+import dev.essencia.mobile.settings.SettingsScreen
+import dev.essencia.mobile.settings.SettingsPage
+import dev.essencia.mobile.settings.VaultKeyActions
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.theme.EssenciaIconPack
@@ -320,7 +320,7 @@ internal fun EssenciaScaffoldScreen(
         // API (MCP & local HTTP) instead of the default tab.
         onLocalApiRequest = {
             destination = EssenciaDestination.Settings
-            settingsPageName = SetupPage.LocalApi.name
+            settingsPageName = SettingsPage.LocalApi.name
         },
     )
 
@@ -1095,7 +1095,7 @@ internal fun EssenciaScaffoldScreen(
                                 closeSearchDock()
                                 askMode = false
                                 destination = EssenciaDestination.Settings
-                                settingsPageName = SetupPage.LocalAi.name
+                                settingsPageName = SettingsPage.LocalModels.name
                             },
                         )
                     } else {
@@ -1392,7 +1392,7 @@ internal fun EssenciaScaffoldScreen(
                     pendingInspectorSeekMs = null
                     inspectorId = null
                     destination = EssenciaDestination.Settings
-                    settingsPageName = SetupPage.LocalAi.name
+                    settingsPageName = SettingsPage.LocalModels.name
                 },
                 collections = session.collections,
                 onToggleCollection = { collection, member ->
@@ -1469,7 +1469,7 @@ internal fun EssenciaScaffoldScreen(
         // hands the saved id here and opens the inspector; Discard
         // deletes draft + sidecar through the service.
         if (showMeetingSheet) {
-            MeetingRecorderSheet(
+            TapeRecorderSheet(
                 scope = scope,
                 handle = handle,
                 processor = processor,

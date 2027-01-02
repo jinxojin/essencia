@@ -139,7 +139,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   alongside the floating one.
 
 - **`SettingsMonoPanel(text, onCopy?, copyDescription?)`**
-  (`setup/SettingsParts.kt`) — copyable mono readout on a `surfaceRaised`
+  (`settings/SettingsParts.kt`) — copyable mono readout on a `surfaceRaised`
   sub-panel: tabular mono, never plain body text. The corner copy glyph
   (24dp, `EssenciaSpacing.lg`) replaces a Copy button row; the readout
   centers **vertically only** (2026-12-22 field request — horizontal
@@ -355,7 +355,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   under-citation Copy action (`IconPack`-aware, `Copy answer` tooltip) and
   omits Share (no OS share sheet).
 - **`SpeakerModelPickerSheet(controller, state, onImportSpeaker, onDismiss)`**
-  (`setup/LocalModelsPickerSheets.kt`, 2026-12-30 Pass 1.7; pure-selection
+  (`settings/LocalModelsPickerSheets.kt`, 2026-12-30 Pass 1.7; pure-selection
   cleanup + Handout 1 Part 1 restructure 2026-12-31) — Local Models
   speaker picker opened from `SpeakerModelsRow` (after Semantic search).
   Title **Select speaker model**; pure selection rows (pickers never
@@ -491,8 +491,7 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
 (§9.5), and captures carry the canonical `tape` tag with the legacy
 `meeting` spelling read-compatible everywhere (§9.1).
 
-- **`MeetingRecorderSheet` (`capture/TapeRecorderSheet.kt`; the
-  composable keeps its Phase 1 name until the v0.8.1 identity cleanup)** —
+- **`TapeRecorderSheet` (`capture/TapeRecorderSheet.kt`)** —
   bottom sheet for a tape recording: a single-line header ("Tape" +
   live state — Signal Red dot + "Recording" only while actively
   recording, muted dot + "Paused" while paused), the `EssenciaTapeDeck`
@@ -591,7 +590,7 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   "No tapes yet" / "Tap Record a tape below."; a floating
   Secondary `AdwButton` at BottomCenter (bottom inset `xxxl + lg`)
   reads **Open tape** while a session is live, **Record a tape**
-  when idle, and both open `MeetingRecorderSheet` — the idle tap arms
+  when idle, and both open `TapeRecorderSheet` — the idle tap arms
   the sheet's one-shot autostart so the session begins the moment the
   sheet opens (2026-12-28 on-device handout; the sheet owns the single
   Execute budget).

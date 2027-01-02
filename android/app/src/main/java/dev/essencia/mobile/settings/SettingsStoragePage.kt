@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import android.content.Intent
 import android.net.Uri

@@ -24,13 +24,13 @@ use crate::postprocess::normalize_extraction_tags;
 
 /// Above this transcript length a capture is processed with Map-Reduce
 /// instead of one Stage 2 pass: a single prompt cannot hold a meeting.
-pub const MEETING_SINGLE_PASS_CHARS: usize = 2400;
+pub const TAPE_SINGLE_PASS_CHARS: usize = 2400;
 /// Characters of overlap carried between transcript chunks so a sentence
 /// cut at a chunk edge is still summarized with its context.
-pub const MEETING_CHUNK_OVERLAP_CHARS: usize = 300;
+pub const TAPE_CHUNK_OVERLAP_CHARS: usize = 300;
 /// Audio longer than this is transcribed chunk-by-chunk through the
 /// whisper facade instead of one whole-file decode.
-pub const MEETING_LONG_AUDIO_THRESHOLD_MS: u64 = 45_000;
+pub const TAPE_LONG_AUDIO_THRESHOLD_MS: u64 = 45_000;
 /// Canonical tag that marks a Tape/Meeting Mode capture (Tape Mode slice
 /// 1). Always present after Reduce — the only tag normalization exception
 /// in the crate, written at index 0 by [`tape_tags`].
@@ -38,10 +38,10 @@ pub const TAPE_TAG: &str = "tape";
 /// Legacy spelling of the Tape Mode invariant tag (Phase 1 shipped
 /// `meeting`). Kept exported for read-compat helpers and tests: new
 /// captures always carry [`TAPE_TAG`]; [`is_tape_tag`] matches both.
-pub const MEETING_TAG: &str = "meeting";
+pub const LEGACY_MEETING_TAG: &str = "meeting";
 /// Re-stamp a transcript block at least this often, even when no silence
 /// was skipped, so a reader can always locate a moment in the recording.
-pub const MEETING_TIMESTAMP_INTERVAL_MS: u64 = 50_000;
+pub const TAPE_TIMESTAMP_INTERVAL_MS: u64 = 50_000;
 /// Longest owner/action overlap considered when stitching two chunks.
 const STITCH_MAX_WORDS: usize = 14;
 /// Shortest owner/action overlap accepted when stitching two chunks — a
@@ -65,7 +65,7 @@ pub const MARKER_CHUNK_TOLERANCE_MS: u64 = 15_000;
 /// case-insensitive match on the canonical `tape` or the legacy `meeting`
 /// spelling (Tape Mode slice 1 read-compat).
 pub fn is_tape_tag(tag: &str) -> bool {
-    tag.eq_ignore_ascii_case(TAPE_TAG) || tag.eq_ignore_ascii_case(MEETING_TAG)
+    tag.eq_ignore_ascii_case(TAPE_TAG) || tag.eq_ignore_ascii_case(LEGACY_MEETING_TAG)
 }
 
 /// What the tape classifier judged the recording to be (Tape Mode slice
@@ -189,7 +189,7 @@ pub struct TranscriptBlock {
     pub text: String,
     /// True when silent chunks were skipped immediately before this one:
     /// the timeline jumped, so the block is re-stamped even inside
-    /// [`MEETING_TIMESTAMP_INTERVAL_MS`].
+    /// [`TAPE_TIMESTAMP_INTERVAL_MS`].
     pub after_silence: bool,
 }
 
@@ -309,7 +309,7 @@ pub fn stitch_chunk_overlap(previous: &str, next: &str) -> String {
 }
 
 /// Renders decoded windows as one timestamped transcript. A block is
-/// stamped when it is first, when [`MEETING_TIMESTAMP_INTERVAL_MS`] have
+/// stamped when it is first, when [`TAPE_TIMESTAMP_INTERVAL_MS`] have
 /// passed since the last stamp, or when skipped silence moved the
 /// timeline. Unstamped blocks continue on their own line. Adjacent windows
 /// share 2 s of audio, so [`strip_overlap_prefix`] removes the repeated
@@ -337,7 +337,7 @@ pub fn format_chunked_transcript(blocks: &[TranscriptBlock]) -> String {
         let stamp = out.is_empty()
             || block.after_silence
             || last_stamped_ms.is_none_or(|last| {
-                block.start_ms.saturating_sub(last) >= MEETING_TIMESTAMP_INTERVAL_MS
+                block.start_ms.saturating_sub(last) >= TAPE_TIMESTAMP_INTERVAL_MS
             });
         if !out.is_empty() {
             out.push('\n');
@@ -447,9 +447,8 @@ pub fn format_plain_timed_segments_with_markers(
         }
         let stamp = out.is_empty()
             || marker_anchors.contains(&idx)
-            || last_stamped_ms.is_none_or(|last| {
-                seg.start_ms.saturating_sub(last) >= MEETING_TIMESTAMP_INTERVAL_MS
-            });
+            || last_stamped_ms
+                .is_none_or(|last| seg.start_ms.saturating_sub(last) >= TAPE_TIMESTAMP_INTERVAL_MS);
         if !out.is_empty() {
             out.push('\n');
         }
@@ -481,7 +480,7 @@ pub fn map_chunk_char_budget(n_ctx: u32) -> usize {
 /// Splits a transcript into chunks of at most `budget` characters, breaking
 /// at the finest boundary that fits: paragraph, then line, then sentence,
 /// then word, then character. Consecutive chunks carry
-/// [`MEETING_CHUNK_OVERLAP_CHARS`] characters of tail so the Map stage sees
+/// [`TAPE_CHUNK_OVERLAP_CHARS`] characters of tail so the Map stage sees
 /// the sentence it continues.
 pub fn split_transcript_chunks(text: &str, budget: usize) -> Vec<String> {
     let text = text.trim();
@@ -493,7 +492,7 @@ pub fn split_transcript_chunks(text: &str, budget: usize) -> Vec<String> {
     }
     // The carried tail is capped to the budget so a chunk — carry included
     // — never exceeds it.
-    let carry_chars = MEETING_CHUNK_OVERLAP_CHARS.min(budget);
+    let carry_chars = TAPE_CHUNK_OVERLAP_CHARS.min(budget);
     let mut chunks: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut current_chars = 0usize;
@@ -1029,7 +1028,7 @@ pub fn parse_meeting_reduce_notes(raw: &str) -> Result<MeetingReduceNotes, Infer
 pub fn tape_tags(model_tags: &[String]) -> Vec<String> {
     let mut tags = normalize_extraction_tags(model_tags);
     tags.retain(|tag| {
-        !tag.eq_ignore_ascii_case(MEETING_TAG) && !tag.eq_ignore_ascii_case("meetings")
+        !tag.eq_ignore_ascii_case(LEGACY_MEETING_TAG) && !tag.eq_ignore_ascii_case("meetings")
     });
     match tags
         .iter()

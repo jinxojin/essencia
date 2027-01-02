@@ -1481,7 +1481,7 @@ fun rememberCaptureProcessor(
     onSyncRequest: () -> Unit = {},
     // Meeting recording entry (ADR-0111 Phase 1 Slice B): the
     // notification/hotkey "meeting" mode opens the scaffold's
-    // MeetingRecorderSheet; latest carried the same way.
+    // TapeRecorderSheet; latest carried the same way.
     onMeetingRequest: () -> Unit = {},
     // Local API settings deep-link (2026-12-28 handout): the
     // "local_api" mode opens Settings > Local API; latest carried

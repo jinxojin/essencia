@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import android.content.pm.PackageManager
 import org.junit.Assert.assertEquals

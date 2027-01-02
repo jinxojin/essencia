@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -126,7 +126,7 @@ fun SettingsScreen(
     val localApiStatus by LocalApiStateHolder.status.collectAsState()
 
     // Hoisted root-visible preferences only; subpage-only prefs and
-    // Binder IPC live inside the LocalAi / Capture branch hosts so
+    // Binder IPC live inside the LocalModels / Capture branch hosts so
     // the Settings root pays zero unused reads on first composition.
     var autoProcess by remember {
         mutableStateOf(AutoProcessQueue.isEnabled(context))
@@ -164,7 +164,7 @@ fun SettingsScreen(
     }
 
     val page = pageName?.let { name ->
-        SetupPage.entries.firstOrNull { it.name == name }
+        SettingsPage.entries.firstOrNull { it.name == name }
     }
     BackHandler(enabled = page != null) { onPageChange(null) }
 
@@ -174,7 +174,7 @@ fun SettingsScreen(
     LaunchedEffect(page, storageRefreshTick) {
         // Null page = Settings root (2026-12-23 sweep): returning
         // there after a model delete refreshes the Storage row too.
-        if (page == SetupPage.Storage || page == null) {
+        if (page == SettingsPage.Storage || page == null) {
             storage = measureDeviceStorage(context)
         }
     }
@@ -200,27 +200,27 @@ fun SettingsScreen(
                     localApiStatus.running,
                 ) {
                     mapOf(
-                        SetupPage.Appearance to when (themeMode) {
+                        SettingsPage.Appearance to when (themeMode) {
                             "light" -> "Light"
                             "dark" -> "Dark"
                             else -> "System"
                         },
-                        SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
-                        SetupPage.Capture to if (accessibilityOn) "On" else "Off",
+                        SettingsPage.LocalModels to if (autoProcess) "Auto" else "Manual",
+                        SettingsPage.Capture to if (accessibilityOn) "On" else "Off",
                         // Single clean value (2026-12-31 settings cleanup):
                         // the tape kind alone — the speakers toggle lives in
                         // the Tape page, never compounded into the hub row.
-                        SetupPage.Tape to tapeKindDefault.label,
-                        SetupPage.Storage to (storage?.let {
+                        SettingsPage.Tape to tapeKindDefault.label,
+                        SettingsPage.Storage to (storage?.let {
                             formatBytes(it.totalBytes)
                         } ?: "Measuring"),
-                        SetupPage.Sync to when (peers.size) {
+                        SettingsPage.Sync to when (peers.size) {
                             0 -> "Not paired"
                             1 -> "1 paired"
                             else -> "${peers.size} paired"
                         },
-                        SetupPage.LocalApi to if (localApiStatus.running) "On" else "Off",
-                        SetupPage.About to BuildConfig.VERSION_NAME,
+                        SettingsPage.LocalApi to if (localApiStatus.running) "On" else "Off",
+                        SettingsPage.About to BuildConfig.VERSION_NAME,
                     )
                 }
                 val groups = SETTINGS_GROUPS
@@ -263,7 +263,7 @@ fun SettingsScreen(
                 ) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                     when (current) {
-                        SetupPage.Appearance -> SettingsAppearancePage(
+                        SettingsPage.Appearance -> SettingsAppearancePage(
                             themeMode = themeMode,
                             onThemeModeChange = onThemeModeChange,
                             extraDark = extraDark,
@@ -273,7 +273,7 @@ fun SettingsScreen(
                             appIcon = appIcon,
                             onAppIconChange = onAppIconChange,
                         )
-                        SetupPage.LocalAi -> SettingsLocalAiPageHost(
+                        SettingsPage.LocalModels -> SettingsLocalModelsPageHost(
                             controller = modelsController,
                             autoProcess = autoProcess,
                             onAutoProcessChange = { autoProcess = it },
@@ -283,12 +283,12 @@ fun SettingsScreen(
                             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
                             onReleaseLiteRtDriver = onReleaseLiteRtDriver,
                         )
-                        SetupPage.Capture -> SettingsCapturePageHost(
+                        SettingsPage.Capture -> SettingsCapturePageHost(
                             accessibilityOn = accessibilityOn,
                             resumeTick = resumeTick,
                             onClipboardSuggestChange = onClipboardSuggestChange,
                         )
-                        SetupPage.Tape -> SettingsTapePage(
+                        SettingsPage.Tape -> SettingsTapePage(
                             core = core,
                             modelsController = modelsController,
                             tapeKindDefault = tapeKindDefault,
@@ -297,10 +297,10 @@ fun SettingsScreen(
                                 EngineConfigStore.saveTapeKindDefault(context, preference)
                             },
                             onOpenLocalModels = {
-                                onPageChange(SetupPage.LocalAi.name)
+                                onPageChange(SettingsPage.LocalModels.name)
                             },
                         )
-                        SetupPage.Storage -> SettingsStoragePage(
+                        SettingsPage.Storage -> SettingsStoragePage(
                             storage = storage,
                             core = core,
                             trashCount = trashCount,
@@ -310,7 +310,7 @@ fun SettingsScreen(
                                 storageRefreshTick++
                             },
                         )
-                        SetupPage.Sync -> SettingsSyncPage(
+                        SettingsPage.Sync -> SettingsSyncPage(
                             core = core,
                             deviceId = deviceId,
                             transport = transport,
@@ -320,8 +320,8 @@ fun SettingsScreen(
                             onDataChanged = onDataChanged,
                             vaultActions = vaultActions,
                         )
-                        SetupPage.LocalApi -> SettingsLocalApiPage()
-                        SetupPage.About -> SettingsAboutPage(
+                        SettingsPage.LocalApi -> SettingsLocalApiPage()
+                        SettingsPage.About -> SettingsAboutPage(
                             onOpenSetupGuide = onOpenSetupGuide,
                         )
                     }
@@ -340,21 +340,21 @@ fun SettingsScreen(
 
 private val SETTINGS_GROUPS = listOf(
     "Preferences" to listOf(
-        SetupPage.Appearance,
-        SetupPage.LocalAi,
-        SetupPage.Capture,
-        SetupPage.Tape,
+        SettingsPage.Appearance,
+        SettingsPage.LocalModels,
+        SettingsPage.Capture,
+        SettingsPage.Tape,
     ),
     "Device & data" to listOf(
-        SetupPage.Storage,
-        SetupPage.Sync,
-        SetupPage.LocalApi,
-        SetupPage.About,
+        SettingsPage.Storage,
+        SettingsPage.Sync,
+        SettingsPage.LocalApi,
+        SettingsPage.About,
     ),
 )
 
 @Composable
-private fun SettingsLocalAiPageHost(
+private fun SettingsLocalModelsPageHost(
     controller: ModelsController,
     autoProcess: Boolean,
     onAutoProcessChange: (Boolean) -> Unit,
@@ -395,7 +395,7 @@ private fun SettingsLocalAiPageHost(
         }
     }
 
-    SettingsLocalAiPage(
+    SettingsLocalModelsPage(
         controller = controller,
         autoProcess = autoProcess,
         onAutoProcessChange = onAutoProcessChange,

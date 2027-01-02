@@ -38,11 +38,11 @@ import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.setup.SettingsCardDescription
-import dev.essencia.mobile.setup.SettingsCardTitle
-import dev.essencia.mobile.setup.SettingsMonoPanel
-import dev.essencia.mobile.setup.isEssentialKeyServiceEnabled
-import dev.essencia.mobile.setup.nothingPackageStates
+import dev.essencia.mobile.settings.SettingsCardDescription
+import dev.essencia.mobile.settings.SettingsCardTitle
+import dev.essencia.mobile.settings.SettingsMonoPanel
+import dev.essencia.mobile.settings.isEssentialKeyServiceEnabled
+import dev.essencia.mobile.settings.nothingPackageStates
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes

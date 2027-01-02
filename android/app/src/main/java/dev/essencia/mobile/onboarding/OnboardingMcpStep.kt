@@ -33,9 +33,9 @@ import dev.essencia.mobile.localapi.copyLocalApiTokenSensitive
 import dev.essencia.mobile.localapi.rememberLocalApiAddresses
 import dev.essencia.mobile.localapi.rememberLocalApiStarter
 import dev.essencia.mobile.localapi.stopLocalApiService
-import dev.essencia.mobile.setup.SettingsCardDescription
-import dev.essencia.mobile.setup.SettingsCardTitle
-import dev.essencia.mobile.setup.SettingsMonoPanel
+import dev.essencia.mobile.settings.SettingsCardDescription
+import dev.essencia.mobile.settings.SettingsCardTitle
+import dev.essencia.mobile.settings.SettingsMonoPanel
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes

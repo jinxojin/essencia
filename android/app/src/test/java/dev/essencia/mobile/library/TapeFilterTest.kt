@@ -15,7 +15,7 @@ import uniffi.essencia_core.CaptureFfi
  * workspace-wide count is known and matched — never on loaded pages
  * alone.
  */
-class MeetingFilterTest {
+class TapeFilterTest {
 
     private fun note(tags: List<String>) = CaptureFfi(
         id = "cap-meeting-1",

@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import dev.essencia.mobile.models.CustomSpeakerModel
 import dev.essencia.mobile.models.ModelsUiState

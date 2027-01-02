@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
@@ -97,7 +97,7 @@ internal fun essentialGestureLabel(gesture: String): String = when (gesture) {
     else -> gesture
 }
 
-internal enum class SetupPage(
+internal enum class SettingsPage(
     val label: String,
     val subtitle: String,
     val icon: UiIcon,
@@ -107,7 +107,7 @@ internal enum class SetupPage(
         "Theme & icons",
         UiIcon.Appearance,
     ),
-    LocalAi(
+    LocalModels(
         "Local Models",
         "Models & engine",
         UiIcon.Engine,

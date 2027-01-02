@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,7 +70,7 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * CaptureProcessor keeps reading.
  */
 @Composable
-internal fun SettingsLocalAiPage(
+internal fun SettingsLocalModelsPage(
     // Scaffold-hoisted Local Models controller (ADR-0108 phase 2):
     // created once at the scaffold so in-flight downloads survive
     // page/tab/onboarding swaps; this page only renders it.

@@ -14,7 +14,7 @@ import org.junit.Test
  *  active recording ticks via the native SystemUI chronometer (zero
  *  service wakeups), pause freezes "Paused · MM:SS", resume rebases the
  *  chronometer so the paused gap never counts. */
-class MeetingNotificationSpecTest {
+class TapeNotificationSpecTest {
 
     @Test
     fun startingDisablesChronometerAndShowWhen() {

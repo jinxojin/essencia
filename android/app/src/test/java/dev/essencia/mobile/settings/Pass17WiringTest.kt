@@ -1,4 +1,4 @@
-package dev.essencia.mobile.setup
+package dev.essencia.mobile.settings
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,7 +74,7 @@ class Pass17WiringTest {
 
     @Test
     fun tapeSettingsIsCleanedAndPointsToLocalModels() {
-        val tape = locate("setup/SettingsTapePage.kt")
+        val tape = locate("settings/SettingsTapePage.kt")
         assertTrue(tape.contains("Speaker models required"))
         assertTrue(tape.contains("Default tape type"))
         assertTrue(tape.contains("Enroll from voice notes"))
@@ -87,16 +87,16 @@ class Pass17WiringTest {
         // duplicated Your-voice BUTTON is retired (counted below).
         assertTrue(tape.contains("Local Models"))
         assertFalse(tape.contains("Teach Essencia your voice"))
-        val setup = locate("setup/SettingsScreen.kt")
-        assertTrue(setup.contains("SetupPage.LocalAi.name"))
+        val setup = locate("settings/SettingsScreen.kt")
+        assertTrue(setup.contains("SettingsPage.LocalModels.name"))
         // 2026-12-31 cleanup: the Tape hub row is a single clean value.
-        assertTrue(setup.contains("SetupPage.Tape to tapeKindDefault.label"))
+        assertTrue(setup.contains("SettingsPage.Tape to tapeKindDefault.label"))
         assertFalse(setup.contains("· Speakers"))
     }
 
     @Test
     fun localModelsExposesSpeakerBuiltInAndCustomOnnxPicker() {
-        val page = locate("setup/SettingsLocalModelsPage.kt")
+        val page = locate("settings/SettingsLocalModelsPage.kt")
         assertTrue(page.contains("SpeakerModelsRow"))
         assertTrue(page.contains("Speaker models"))
         assertTrue(page.contains("BUILT-IN · "))
@@ -104,7 +104,7 @@ class Pass17WiringTest {
         // speakerCustomSummary helper (Handout 1 Part 1).
         assertTrue(page.contains("speakerCustomSummary(state)"))
         assertTrue(page.contains("No speaker model selected"))
-        val sheets = locate("setup/LocalModelsPickerSheets.kt")
+        val sheets = locate("settings/LocalModelsPickerSheets.kt")
         assertTrue(sheets.contains("SpeakerModelPickerSheet"))
         assertTrue(sheets.contains("speakerCustomSummary"))
         assertTrue(sheets.contains("\"Select speaker model\""))
@@ -115,14 +115,14 @@ class Pass17WiringTest {
         assertTrue(sheets.contains("256-dim float32 ONNX (WeSpeaker / ERes2Net)"))
         assertTrue(sheets.contains("Import segmentation model (.onnx)"))
         assertTrue(sheets.contains("Import embedding model (.onnx)"))
-        val files = locate("setup/SettingsLocalModelsFilesGroup.kt")
+        val files = locate("settings/SettingsLocalModelsFilesGroup.kt")
         assertTrue(files.contains("SPEAKER SEG · ONNX"))
         assertTrue(files.contains("SPEAKER EMB · ONNX"))
     }
 
     @Test
     fun speakerPickerIsPureSelectionAndDownloadsOnTap() {
-        val sheets = locate("setup/LocalModelsPickerSheets.kt")
+        val sheets = locate("settings/LocalModelsPickerSheets.kt")
         // The picker sheet is the file's last composable (the slot
         // block was folded into speakerCustomSummary).
         val sheet = sheets.substringAfter("internal fun SpeakerModelPickerSheet(")
@@ -180,7 +180,7 @@ class Pass17WiringTest {
 
     @Test
     fun filesGroupShowsMissingCustomSpeakerOnnx() {
-        val files = locate("setup/SettingsLocalModelsFilesGroup.kt")
+        val files = locate("settings/SettingsLocalModelsFilesGroup.kt")
         // A missing slot file still renders (no takeIf-present filter).
         assertFalse(files.contains("takeIf"))
         assertTrue(files.contains("state.customSpeakerSegmentation?.let"))
@@ -199,7 +199,7 @@ class Pass17WiringTest {
 
     @Test
     fun tapePageDeduplicatesSelfProfileAndLocalModels() {
-        val tape = locate("setup/SettingsTapePage.kt")
+        val tape = locate("settings/SettingsTapePage.kt")
         // Exactly one Local Models jump, in Speaker separation.
         val localModelsButtons = tape.split("label = \"Local Models\"").size - 1
         assertTrue(

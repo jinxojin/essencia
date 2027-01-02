@@ -30,7 +30,7 @@ you change a shared contract.
 | `capture/` | Quick settings tile, share sheet, and voice recorder. |
 | `models/` | Model packs, downloader, and registry. |
 | `pairing/` | QR show/scan and fingerprint confirm. |
-| `setup/` | Settings menu and sub-screens. |
+| `settings/` | Settings menu and sub-screens. |
 | `localapi/` | Local API service and state. |
 | `identity/` | Keystore device identity and vault cipher. |
 | `assistant/` | Voice interaction service. |

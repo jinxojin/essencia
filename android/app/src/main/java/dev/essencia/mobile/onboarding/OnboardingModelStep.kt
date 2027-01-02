@@ -53,10 +53,10 @@ import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.STANDARD_TIER_SPEECH_MODEL_ID
 import dev.essencia.mobile.models.formatModelSize
 import dev.essencia.mobile.models.rememberModelImportLauncher
-import dev.essencia.mobile.setup.CustomEndpointFormFields
-import dev.essencia.mobile.setup.SettingsCardDescription
-import dev.essencia.mobile.setup.SettingsCardTitle
-import dev.essencia.mobile.setup.formatBytes
+import dev.essencia.mobile.settings.CustomEndpointFormFields
+import dev.essencia.mobile.settings.SettingsCardDescription
+import dev.essencia.mobile.settings.SettingsCardTitle
+import dev.essencia.mobile.settings.formatBytes
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes

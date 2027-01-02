@@ -97,7 +97,7 @@ sees only `(event_id, kind, id, op, hlc, device, nonce, ciphertext)`.
 * Thin host, single activity: `EssenciaActivity` (lifecycle, theme state,
   intent extraction) + `ScaffoldScreen` (workspace open, tabs, dock,
   inspector hosting) + per-feature packages (`home/`, `library/`,
-  `search/`, `setup/`, `capture/`, `pairing/`, `models/`, `sync/`, …);
+  `search/`, `settings/`, `capture/`, `pairing/`, `models/`, `sync/`, …);
   see the shell map in `AGENTS.md`. No fragments; no XML layouts beyond
   the manifest. Tabs mirror desktop (For You / Library / Search /
   Settings, ADR-0013).
