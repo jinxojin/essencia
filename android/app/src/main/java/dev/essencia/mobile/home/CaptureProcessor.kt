@@ -3,36 +3,16 @@ package dev.essencia.mobile.home
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.util.Log
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.ClipboardSuggestion
-import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.VoiceRecorder
-import dev.essencia.mobile.capture.saveSharedTextCapture
 import dev.essencia.mobile.models.CustomEndpointStore
-import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.InferenceEngine
 import dev.essencia.mobile.models.LiteRtImport
@@ -43,7 +23,6 @@ import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -60,20 +39,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
-import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.cancelProcessingEngine
 import uniffi.essencia_mobile.currentProcessingProgress
-import uniffi.essencia_mobile.formatPlainTimedTranscriptWithMarkers
 import uniffi.essencia_mobile.lastDebugRunTelemetry
 import uniffi.essencia_mobile.setPrefixCacheDir
 import uniffi.essencia_mobile.unloadEmbeddingEngine
 import dev.essencia.mobile.capture.SherpaOnnxSpeakerDiarizer
 import dev.essencia.mobile.capture.TapeSpeakerDiarizer
 import java.util.concurrent.atomic.AtomicReference
-
 
 /**
  * Scaffold-owned capture processing (ADR-0010/0011): manual Process,

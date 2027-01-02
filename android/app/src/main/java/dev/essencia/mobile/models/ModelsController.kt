@@ -1,6 +1,5 @@
 package dev.essencia.mobile.models
 
-import android.content.ContentUris
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -8,7 +7,6 @@ import android.provider.MediaStore
 import androidx.compose.runtime.Stable
 import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.openableSizeBytes
-import dev.essencia.mobile.settings.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +23,6 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
-
 
 /**
  * State holder for the Local Models cards (embedded Settings > Local

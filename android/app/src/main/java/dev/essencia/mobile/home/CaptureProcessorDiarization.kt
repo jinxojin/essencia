@@ -7,7 +7,6 @@ import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.models.ModelRegistry
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle

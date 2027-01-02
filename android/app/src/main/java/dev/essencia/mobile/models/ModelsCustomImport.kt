@@ -5,27 +5,18 @@ import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
 import android.provider.MediaStore
-import androidx.compose.runtime.Stable
 import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.openableSizeBytes
-import dev.essencia.mobile.settings.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
-import uniffi.essencia_core.CoreHandle
-import uniffi.essencia_mobile.TransportHandle
-
 
 /**
  * Custom GGUF and LiteRT-LM import, companion-file pairing, validation,

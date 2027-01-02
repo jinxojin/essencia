@@ -1,31 +1,8 @@
 package dev.essencia.mobile.models
 
-import android.content.ContentUris
 import android.content.Context
-import android.content.IntentSender
-import android.net.Uri
-import android.provider.MediaStore
-import androidx.compose.runtime.Stable
-import dev.essencia.mobile.openableDisplayName
-import dev.essencia.mobile.openableSizeBytes
 import dev.essencia.mobile.settings.formatBytes
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
-import uniffi.essencia_core.CoreHandle
-import uniffi.essencia_mobile.TransportHandle
-
 
 /** Free-space headroom required above a download or import size. */
 internal const val STORAGE_HEADROOM_BYTES = 50_000_000L

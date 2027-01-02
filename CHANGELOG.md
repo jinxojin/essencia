@@ -4,6 +4,8 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+## [v0.8.1] — 2027-01-02
+
 ### Features
 - Inspector **Reprocess** split button and compact action bar (`5aac28a`): completed captures show calm monochrome `Secondary` **Reprocess** while incomplete or fallback captures keep Essential Yellow **Process**; the right `▾` segment opens a one-time override sheet (engine, conditional re-transcribe audio, conditional Tape type) that never mutates `Settings > Local Models` defaults; Edit, Share, and trailing Trash collapse into compact `48.dp` icon buttons, and a `UiIcon.Edit` glyph matches Desktop (`AdwSplitButton`, `CaptureInspector.kt`, `ProcessOverride.kt`, `CaptureInspectorActionBarScreenshotTest.kt`).
 
