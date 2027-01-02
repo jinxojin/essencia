@@ -70,21 +70,38 @@ pub fn embedding_content_hash(text: &str) -> String {
     content_hash(text.as_bytes())
 }
 
-/// L2-normalizes `vec` in place. Empty or all-zero vectors are left
-/// untouched (a zero norm cannot be divided out); non-finite results are
-/// guarded the same way, so the helper never produces NaN vectors.
-pub fn l2_normalize(vec: &mut [f32]) {
-    let sum_squares = vec.iter().map(|value| value * value).sum::<f32>();
-    if !sum_squares.is_finite() || sum_squares <= 0.0 {
-        return;
+/// L2-normalizes `vec` in place, returning `true` when `vec` now holds
+/// a unit vector. The norm accumulates in `f64` (as in
+/// [`crate::diarization::l2_normalize`]), so finite extremes normalize
+/// correctly instead of overflowing to `inf` (`[1e20, 1e20]`) or
+/// underflowing to zero (`[3e-30, 4e-30]`) the way an `f32` sum of
+/// squares did — both used to slip through un-normalized and distort
+/// or silently miss every cosine comparison.
+///
+/// Empty, all-zero, and non-finite (`NaN`/`±inf` component) vectors have
+/// no direction to normalize: they return `false` and are zeroed, so
+/// the helper never leaves a `NaN`/`inf` vector behind for a caller
+/// that ignores the result. Callers that persist or query with the
+/// vector must check the return value and reject/skip on `false`
+/// (a zero vector is not a usable embedding).
+pub fn l2_normalize(vec: &mut [f32]) -> bool {
+    if vec.is_empty() || vec.iter().any(|value| !value.is_finite()) {
+        vec.fill(0.0);
+        return false;
     }
+    let sum_squares: f64 = vec
+        .iter()
+        .map(|value| f64::from(*value) * f64::from(*value))
+        .sum();
     let norm = sum_squares.sqrt();
     if !norm.is_finite() || norm <= 0.0 {
-        return;
+        vec.fill(0.0);
+        return false;
     }
     for value in vec.iter_mut() {
-        *value /= norm;
+        *value = (f64::from(*value) / norm) as f32;
     }
+    true
 }
 
 /// Validates an embedding vector before storage or comparison: non-empty,
@@ -100,7 +117,7 @@ pub fn validate_embedding_vector(vec: &[f32]) -> Result<(), &'static str> {
     if vec.iter().any(|value| !value.is_finite()) {
         return Err("embedding vector contains non-finite values");
     }
-    let sum_squares: f32 = vec.iter().map(|value| value * value).sum();
+    let sum_squares: f64 = vec.iter().map(|v| f64::from(*v) * f64::from(*v)).sum();
     if !sum_squares.is_finite() || sum_squares <= 0.0 {
         return Err("embedding vector is zero or overflows its norm");
     }
@@ -117,11 +134,14 @@ pub fn encode_f32_le(vec: &[f32]) -> Vec<u8> {
     out
 }
 
-/// Cosine dot product of `a` against a stored little-endian blob. `None`
-/// when either side is empty, oversized, non-finite, all-zero, or when the
-/// blob length does not match `a.len() * 4` (a stored vector from a
-/// different model/dims can never be compared against this query). Any
-/// non-finite intermediate sum is rejected too.
+/// Dot product of `a` against a stored little-endian blob. `None`
+/// when the blob length does not match `a.len() * 4` (a stored vector from
+/// a different model/dims can never be compared against this query), or
+/// when either side carries a non-finite component / the result is
+/// non-finite (a corrupt or pre-hygiene stored row must never score —
+/// an `inf` dot used to clear every noise floor and rank first).
+/// Accumulates in `f64` so extreme stored components cannot overflow
+/// the sum before the caller range-checks it.
 pub fn dot_f32_le(a: &[f32], blob: &[u8]) -> Option<f32> {
     if a.is_empty() || a.len() > MAX_EMBEDDING_DIMS {
         return None;
@@ -129,7 +149,7 @@ pub fn dot_f32_le(a: &[f32], blob: &[u8]) -> Option<f32> {
     if blob.len() != a.len() * 4 {
         return None;
     }
-    let mut sum = 0.0f32;
+    let mut sum = 0.0_f64;
     let mut query_nonzero = false;
     let mut stored_nonzero = false;
     for (value, chunk) in a.iter().zip(blob.as_chunks::<4>().0) {
@@ -142,21 +162,26 @@ pub fn dot_f32_le(a: &[f32], blob: &[u8]) -> Option<f32> {
         }
         query_nonzero |= *value != 0.0;
         stored_nonzero |= stored != 0.0;
-        sum += value * stored;
+        sum += f64::from(*value) * f64::from(stored);
     }
-    if !query_nonzero || !stored_nonzero || !sum.is_finite() {
+    if !query_nonzero || !stored_nonzero {
         return None;
     }
-    Some(sum)
+    let sum = sum as f32;
+    sum.is_finite().then_some(sum)
 }
 
 /// Fuses the FTS5 leg (rank order, best first) and the semantic leg
 /// (`(capture_id, cosine)` pairs, any order) by Reciprocal Rank Fusion
 /// (ADR-0109 §3): `score(id) = Σ 1 / (k + rank)` over the legs an id
-/// appears in, ranks 1-based. Semantic entries below `min_cosine` are
-/// dropped before ranking, so unrelated queries never inject semantic noise.
-/// Returns at most `limit` ids, best score first; ties break by id ascending
-/// so results are deterministic.
+/// appears in, ranks 1-based. Semantic entries below `min_cosine` (or
+/// with a non-finite cosine) are dropped before ranking, so unrelated
+/// queries never inject semantic noise. Duplicate ids count once per
+/// leg (FTS keeps its first rank, semantic keeps its best cosine).
+/// Returns at most `limit` ids, best score first; every tie — equal
+/// cosines in the semantic leg and equal fused scores — breaks by id
+/// ascending, so the output never depends on the semantic leg's input
+/// order.
 pub fn rrf_fuse(
     fts_ids: &[EntityId],
     vec_scored: &[(EntityId, f32)],
@@ -172,16 +197,33 @@ pub fn rrf_fuse(
             None => scores.push((id.clone(), contribution)),
         }
     }
-    for (rank, id) in fts_ids.iter().enumerate() {
-        bump(&mut scores, k, id, rank);
+    let mut fts_rank = 0;
+    for (index, id) in fts_ids.iter().enumerate() {
+        if fts_ids[..index].contains(id) {
+            continue;
+        }
+        bump(&mut scores, k, id, fts_rank);
+        fts_rank += 1;
     }
-    // Rank the semantic leg by cosine (descending), keeping only entries at
-    // or above the noise floor.
-    let mut ranked: Vec<&(EntityId, f32)> = vec_scored
+    // Rank the semantic leg by cosine (descending, ties by id
+    // ascending), keeping only finite entries at or above the noise
+    // floor, one per id (its best cosine).
+    let mut ranked: Vec<&(EntityId, f32)> = Vec::new();
+    for entry in vec_scored
         .iter()
         .filter(|(_, cosine)| cosine.is_finite() && *cosine >= min_cosine)
-        .collect();
-    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    {
+        match ranked.iter_mut().find(|existing| existing.0 == entry.0) {
+            Some(existing) if entry.1 > existing.1 => *existing = entry,
+            Some(_) => {}
+            None => ranked.push(entry),
+        }
+    }
+    ranked.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
     for (rank, (id, _)) in ranked.iter().enumerate() {
         bump(&mut scores, k, id, rank);
     }
@@ -247,16 +289,52 @@ mod tests {
     #[test]
     fn l2_normalize_reaches_unit_norm_and_guards_degenerate_vectors() {
         let mut vec = vec![3.0, 4.0];
-        l2_normalize(&mut vec);
+        assert!(l2_normalize(&mut vec));
         assert!((vec.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.0).abs() < 1e-6);
         assert!((vec[0] - 0.6).abs() < 1e-6);
-        // Empty and all-zero vectors are untouched (no panic, no NaN).
+        // Empty and all-zero vectors have no direction: rejected.
         let mut empty: Vec<f32> = Vec::new();
-        l2_normalize(&mut empty);
+        assert!(!l2_normalize(&mut empty));
         assert!(empty.is_empty());
         let mut zero = vec![0.0, 0.0];
-        l2_normalize(&mut zero);
+        assert!(!l2_normalize(&mut zero));
         assert_eq!(zero, vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn l2_normalize_handles_finite_extremes_and_rejects_non_finite() {
+        // Huge components: an f32 sum of squares overflowed to inf and
+        // left the vector un-normalized; f64 accumulation must not.
+        for raw in [
+            [1e20, 1e20],
+            [f32::MAX, 0.0],
+            [1.8e38, 2.4e38], // 3-4-5 direction at f32 scale
+            [3e-30, 4e-30],   // f32 squares underflow to zero
+            [1e-40, 0.0],     // subnormal-adjacent magnitude
+        ] {
+            let mut vec = raw.to_vec();
+            assert!(l2_normalize(&mut vec), "finite extreme {raw:?} rejected");
+            let norm = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
+            assert!((norm - 1.0).abs() < 1e-6, "{raw:?} -> {vec:?}");
+            assert!(vec.iter().all(|v| v.is_finite()));
+        }
+        let mut scaled = vec![1.8e38, 2.4e38];
+        assert!(l2_normalize(&mut scaled));
+        assert!((scaled[0] - 0.6).abs() < 1e-6 && (scaled[1] - 0.8).abs() < 1e-6);
+        let mut tiny = vec![3e-30, 4e-30];
+        assert!(l2_normalize(&mut tiny));
+        assert!((tiny[0] - 0.6).abs() < 1e-6 && (tiny[1] - 0.8).abs() < 1e-6);
+        // Non-finite components are rejected and zeroed, never left
+        // behind for a caller that ignores the result.
+        for raw in [
+            [f32::NAN, 1.0],
+            [1.0, f32::INFINITY],
+            [f32::NEG_INFINITY, 0.0],
+        ] {
+            let mut vec = raw.to_vec();
+            assert!(!l2_normalize(&mut vec), "non-finite {raw:?} accepted");
+            assert_eq!(vec, vec![0.0, 0.0]);
+        }
     }
 
     #[test]
@@ -275,7 +353,7 @@ mod tests {
         assert!(validate_embedding_vector(&[0.0, -0.0]).is_err());
         assert!(validate_embedding_vector(&[f32::NAN, 1.0]).is_err());
         assert!(validate_embedding_vector(&[f32::INFINITY, 1.0]).is_err());
-        assert!(validate_embedding_vector(&[f32::MAX, 1.0]).is_err());
+        assert!(validate_embedding_vector(&[f32::MAX, 1.0]).is_ok()); // f64 norm: finite extremes normalize
         assert!(validate_embedding_vector(&vec![1.0; MAX_EMBEDDING_DIMS + 1]).is_err());
         assert!(validate_embedding_vector(&vec![1.0; MAX_EMBEDDING_DIMS]).is_ok());
     }
@@ -327,5 +405,64 @@ mod tests {
         // `limit` truncates best-first.
         let fused = rrf_fuse(&[a.clone(), b.clone()], &[], 60.0, 0.35, 1);
         assert_eq!(fused, vec![a]);
+    }
+
+    #[test]
+    fn rrf_ties_break_by_id_regardless_of_semantic_input_order() {
+        let mut ids = [EntityId::new(), EntityId::new(), EntityId::new()];
+        ids.sort();
+        let (a, b, c) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
+        // Equal cosines: semantic ranks (and the fused order) follow id
+        // ascending, whichever order the caller supplied them in.
+        let forward = rrf_fuse(
+            &[],
+            &[(a.clone(), 0.9), (b.clone(), 0.9), (c.clone(), 0.9)],
+            60.0,
+            0.35,
+            10,
+        );
+        let shuffled = rrf_fuse(
+            &[],
+            &[(c.clone(), 0.9), (a.clone(), 0.9), (b.clone(), 0.9)],
+            60.0,
+            0.35,
+            10,
+        );
+        assert_eq!(forward, vec![a, b, c]);
+        assert_eq!(shuffled, forward);
+    }
+
+    #[test]
+    fn rrf_counts_duplicate_ids_once_per_leg_and_drops_non_finite() {
+        let x = EntityId::new();
+        let y = EntityId::new();
+        // Duplicate semantic entries for `y` must not double-count:
+        // deduped, `x` (both legs) beats `y` (semantic only).
+        let fused = rrf_fuse(
+            std::slice::from_ref(&x),
+            &[(y.clone(), 0.9), (y.clone(), 0.9), (x.clone(), 0.8)],
+            60.0,
+            0.35,
+            10,
+        );
+        assert_eq!(fused, vec![x.clone(), y.clone()]);
+        // Duplicate FTS entries likewise keep only the first rank.
+        let fused = rrf_fuse(
+            &[y.clone(), y.clone(), x.clone()],
+            &[(x.clone(), 0.9)],
+            60.0,
+            0.35,
+            10,
+        );
+        assert_eq!(fused, vec![x.clone(), y.clone()]);
+        // NaN/inf cosines never enter the semantic leg.
+        let fused = rrf_fuse(
+            &[],
+            &[(x.clone(), f32::NAN), (y.clone(), f32::INFINITY)],
+            60.0,
+            0.35,
+            10,
+        );
+        assert!(fused.is_empty());
     }
 }

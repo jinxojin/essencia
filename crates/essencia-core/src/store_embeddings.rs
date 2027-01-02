@@ -37,6 +37,26 @@ const K_CANDIDATES: usize = 40;
 const MIN_COSINE: f32 = 0.79;
 /// Reciprocal Rank Fusion constant (ADR-0109 §3).
 const RRF_K: f32 = 60.0;
+/// Tolerance above a true cosine of 1.0 for float error in stored
+/// unit vectors. A larger score means the stored row is not unit
+/// length (corrupt, or written before defensive normalization handled
+/// extreme magnitudes) and must not rank: un-normalized, it would
+/// clear [`MIN_COSINE`] on magnitude alone and dominate the leg.
+const MAX_COSINE_TOLERANCE: f32 = 1.001;
+
+/// A unit-length copy of a query vector, or `None` when it has no
+/// usable direction (empty, all-zero, or non-finite). Query vectors
+/// are normalized with the same helper as stored vectors, so cosine
+/// scores are true cosines whatever magnitude the embedder returned —
+/// a scaled-down query used to miss the noise floor and a scaled-up
+/// one used to clear it on magnitude alone.
+fn normalized_query(query_vec: &[f32]) -> Option<Vec<f32>> {
+    if query_vec.len() > MAX_EMBEDDING_DIMS {
+        return None;
+    }
+    let mut normalized = query_vec.to_vec();
+    l2_normalize(&mut normalized).then_some(normalized)
+}
 
 /// Embedding index freshness for one model, for the Settings > Local
 /// Models progress UI.
@@ -123,14 +143,22 @@ impl Database {
         Ok(needed)
     }
 
-    /// Stores (or replaces) one capture's embedding. Rejects empty,
-    /// all-zero, non-finite, or oversized vectors with
-    /// [`StoreError::InvalidInput`] before touching the database; valid
-    /// vectors are defensively L2-normalized before encoding so callers
-    /// can never persist a non-unit vector that would distort cosine
-    /// ranking. The stored blob is f32 little-endian with `dims = vec.len()`.
-    /// A foreign-key violation (unknown `capture_id`) surfaces as a SQLite
-    /// error — the row is never written for a capture that does not exist.
+    /// Stores (or replaces) one capture's embedding. Defensively
+    /// L2-normalizes `vec` before encoding so callers can never persist a
+    /// non-unit vector that would distort cosine ranking; the stored blob
+    /// is f32 little-endian with `dims = vec.len()`. A foreign-key
+    /// violation (unknown `capture_id`) surfaces as a SQLite error — the
+    /// row is never written for a capture that does not exist.
+    ///
+    /// An empty, all-zero, or non-finite `vec` is rejected with
+    /// [`StoreError::InvalidInput`] and nothing is written (any
+    /// previous row for the capture is preserved). Persisting it
+    /// instead would mark the capture indexed under its content hash
+    /// while never matching a query — wedged out of the staleness
+    /// queue with honest-looking stats. Callers driving the queue
+    /// must skip a rejected capture and continue with the rest of the
+    /// batch (see `EmbeddingIndexer`), or the same oldest capture
+    /// blocks every later one.
     pub fn upsert_capture_embedding(
         &mut self,
         capture_id: &EntityId,
@@ -141,7 +169,11 @@ impl Database {
         validate_embedding_vector(vec)
             .map_err(|reason| StoreError::InvalidInput(format!("embedding vector: {reason}")))?;
         let mut normalized = vec.to_vec();
-        l2_normalize(&mut normalized);
+        if !l2_normalize(&mut normalized) {
+            return Err(StoreError::InvalidInput(
+                "embedding vector is empty, zero, or non-finite".to_string(),
+            ));
+        }
         self.conn.execute(
             "INSERT INTO capture_embeddings (capture_id, model_id, content_hash, dims, vec)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -192,19 +224,24 @@ impl Database {
     /// [`MIN_COSINE`], best cosine first (ties by id ascending), at most
     /// `limit`. Exact brute-force dot product over stored L2-normalized
     /// vectors (ADR-0109 §2: < 3 ms for 5k × 256 dims on arm64, zero C
-    /// extensions). An empty `query_vec` yields no candidates.
+    /// extensions). `query_vec` is L2-normalized first (the same helper
+    /// as the upsert path), so scores are true cosines at any query
+    /// magnitude; an empty, all-zero, or non-finite `query_vec` yields
+    /// no candidates. Stored rows that score non-finite or beyond
+    /// [`MAX_COSINE_TOLERANCE`] (corrupt / pre-hygiene non-unit rows)
+    /// are skipped, never ranked.
     pub fn embedding_candidates(
         &self,
         query_vec: &[f32],
         model_id: &str,
         limit: usize,
     ) -> Result<Vec<(EntityId, f32)>, StoreError> {
-        if query_vec.is_empty() || limit == 0 {
+        let Some(query_vec) = normalized_query(query_vec) else {
+            return Ok(Vec::new());
+        };
+        if limit == 0 {
             return Ok(Vec::new());
         }
-        validate_embedding_vector(query_vec).map_err(|reason| {
-            StoreError::InvalidInput(format!("embedding query vector: {reason}"))
-        })?;
         let mut stmt = self.conn.prepare(
             "SELECT e.capture_id, e.dims, e.vec
              FROM capture_embeddings e
@@ -232,9 +269,13 @@ impl Database {
             if dims == 0 || dims > MAX_EMBEDDING_DIMS || blob.len() != dims.saturating_mul(4) {
                 continue;
             }
-            let Some(cosine) = dot_f32_le(query_vec, &blob) else {
+            let Some(cosine) = dot_f32_le(&query_vec, &blob) else {
                 continue;
             };
+            if !(-MAX_COSINE_TOLERANCE..=MAX_COSINE_TOLERANCE).contains(&cosine) {
+                continue;
+            }
+            let cosine = cosine.clamp(-1.0, 1.0);
             if cosine >= MIN_COSINE {
                 scored.push((id, cosine));
             }
@@ -253,7 +294,9 @@ impl Database {
     /// [`MIN_COSINE`]) by RRF (`k = [`RRF_K`]) — `search_captures_hybrid`
     /// on `CoreHandle`. An empty `query_vec` (no embedding model installed
     /// or no query vector yet) delegates directly to expanded FTS5, so
-    /// hybrid search degrades cleanly to lexical search.
+    /// hybrid search degrades cleanly to lexical search; an all-zero or
+    /// non-finite `query_vec` (a failed embed) degrades the same way
+    /// instead of fusing a meaningless semantic leg.
     pub fn search_hybrid(
         &self,
         query: &str,
@@ -261,15 +304,15 @@ impl Database {
         model_id: &str,
         limit: usize,
     ) -> Result<Vec<Capture>, StoreError> {
-        if query_vec.is_empty() {
+        let Some(query_vec) = normalized_query(query_vec) else {
             return self.search(query, limit);
-        }
+        };
         let fts_ids: Vec<EntityId> = self
             .search(query, K_CANDIDATES)?
             .iter()
             .map(|capture| capture.id.clone())
             .collect();
-        let vec_scored = self.embedding_candidates(query_vec, model_id, K_CANDIDATES)?;
+        let vec_scored = self.embedding_candidates(&query_vec, model_id, K_CANDIDATES)?;
         let fused = rrf_fuse(&fts_ids, &vec_scored, RRF_K, MIN_COSINE, limit);
         let mut results = Vec::with_capacity(fused.len());
         for id in fused {
@@ -292,8 +335,9 @@ impl Database {
     /// (stopword-stripped OR terms, BM25-ranked — see
     /// `Database::search_captures_for_ask`) fill the remaining slots
     /// deduplicated by capture id. The Search tab keeps the strict
-    /// [`Self::search_hybrid`]; relaxation is Ask-only. An empty
-    /// `query_vec` delegates to the FTS-only Ask pairing.
+    /// [`Self::search_hybrid`]; relaxation is Ask-only. An empty,
+    /// all-zero, or non-finite `query_vec` delegates to the FTS-only
+    /// Ask pairing.
     pub fn search_hybrid_for_ask(
         &self,
         query: &str,
@@ -304,7 +348,7 @@ impl Database {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        if query_vec.is_empty() {
+        if normalized_query(query_vec).is_none() {
             return self.search_captures_for_ask(query, limit);
         }
         let mut results = self.search_hybrid(query, query_vec, model_id, limit)?;
@@ -719,17 +763,14 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0, "invalid upserts must not persist rows");
 
-        // Query vectors get the same validation (empty still means FTS
-        // fallback, tracked separately).
+        // Invalid query vectors degrade to no candidates (FTS fallback
+        // in hybrid search), never an error.
         for bad in [
             vec![0.0, 0.0],
             vec![f32::NAN, 1.0],
             vec![1.0; MAX_EMBEDDING_DIMS + 1],
         ] {
-            assert!(matches!(
-                db.embedding_candidates(&bad, "m", 10),
-                Err(StoreError::InvalidInput(_))
-            ));
+            assert!(db.embedding_candidates(&bad, "m", 10).unwrap().is_empty());
         }
         assert!(db.embedding_candidates(&[], "m", 10).unwrap().is_empty());
     }
@@ -790,5 +831,155 @@ mod tests {
         assert_eq!(hits[0].id, dentist.id);
         // Strict hybrid search itself is unchanged (Search tab).
         assert!(db.search_hybrid(question, &[], "m", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn upsert_rejects_invalid_vectors_without_wedging_the_queue() {
+        let mut db = db();
+        let capture = note("Idea", "body text");
+        db.upsert_capture(&capture).unwrap();
+        for bad in [
+            vec![],
+            vec![0.0, 0.0],
+            vec![f32::NAN, 1.0],
+            vec![1.0, f32::INFINITY],
+            vec![f32::NEG_INFINITY, 0.0],
+        ] {
+            let err = db
+                .upsert_capture_embedding(&capture.id, "m", &hash_of(&capture), &bad)
+                .expect_err("invalid vector must be rejected");
+            assert!(
+                matches!(err, StoreError::InvalidInput(_)),
+                "unexpected error for {bad:?}: {err}"
+            );
+        }
+        // Nothing was persisted: stats stay honest and the capture
+        // stays in the staleness queue for a later retry instead of
+        // counting as indexed under its hash.
+        assert_eq!(db.embedding_index_stats("m").unwrap().indexed_count, 0);
+        let needed = db.list_captures_needing_embedding("m", 10).unwrap();
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0].id, capture.id);
+        assert!(
+            db.embedding_candidates(&[1.0, 0.0], "m", 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        // A rejected replacement preserves the previous good row.
+        db.upsert_capture_embedding(&capture.id, "m", &hash_of(&capture), &[1.0, 0.0])
+            .unwrap();
+        assert!(
+            db.upsert_capture_embedding(&capture.id, "m", &hash_of(&capture), &[f32::NAN, 0.0])
+                .is_err()
+        );
+        let candidates = db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, capture.id);
+    }
+
+    #[test]
+    fn extreme_magnitude_vectors_store_and_query_as_true_cosines() {
+        let mut db = db();
+        let huge = note("Huge", "huge body");
+        let tiny = note("Tiny", "tiny body");
+        db.upsert_capture(&huge).unwrap();
+        db.upsert_capture(&tiny).unwrap();
+        // Both are the [0.6, 0.8] direction at magnitudes whose f32
+        // squares overflow/underflow: stored unit-length, not raw.
+        db.upsert_capture_embedding(&huge.id, "m", &hash_of(&huge), &[3e20, 4e20])
+            .unwrap();
+        db.upsert_capture_embedding(&tiny.id, "m", &hash_of(&tiny), &[3e-30, 4e-30])
+            .unwrap();
+        // Query magnitude is normalized away in both directions: a
+        // scaled-down query still clears the floor on direction, a
+        // scaled-up one reports cosine 1.0, not 10.0.
+        for query in [
+            [0.6, 0.8],
+            [0.06, 0.08],
+            [6.0, 8.0],
+            [3e20, 4e20],
+            [3e-30, 4e-30],
+        ] {
+            let candidates = db.embedding_candidates(&query, "m", 10).unwrap();
+            assert_eq!(candidates.len(), 2, "query {query:?}");
+            for (_, cosine) in &candidates {
+                assert!(
+                    (cosine - 1.0).abs() < 1e-6,
+                    "query {query:?} cosine {cosine}"
+                );
+            }
+        }
+        // An orthogonal scaled-up query gains nothing from magnitude:
+        // [8, -6] is orthogonal to [0.6, 0.8] at any scale.
+        assert!(
+            db.embedding_candidates(&[8.0, -6.0], "m", 10)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn invalid_query_vectors_degrade_to_lexical_search() {
+        let mut db = db();
+        let capture = note("Dentist visit", "root canal filling");
+        db.upsert_capture(&capture).unwrap();
+        db.upsert_capture_embedding(&capture.id, "m", &hash_of(&capture), &[1.0, 0.0])
+            .unwrap();
+        for bad in [
+            vec![0.0, 0.0],
+            vec![f32::NAN, 0.0],
+            vec![f32::INFINITY, 0.0],
+        ] {
+            // No semantic candidates from a directionless query...
+            assert!(
+                db.embedding_candidates(&bad, "m", 10).unwrap().is_empty(),
+                "query {bad:?}"
+            );
+            // ...and hybrid search degrades to FTS5 like an empty
+            // query vector, instead of fusing a meaningless leg or
+            // returning nothing for a plain text match.
+            let hits = db.search_hybrid("canal", &bad, "m", 10).unwrap();
+            assert_eq!(hits.len(), 1, "query {bad:?}");
+            assert_eq!(hits[0].id, capture.id);
+            // Ask keeps its relaxed fill on the same degradation.
+            let hits = db
+                .search_hybrid_for_ask("What about the dentist?", &bad, "m", 5)
+                .unwrap();
+            assert_eq!(hits.len(), 1, "query {bad:?}");
+            assert_eq!(hits[0].id, capture.id);
+        }
+    }
+
+    #[test]
+    fn corrupt_stored_rows_never_rank_as_candidates() {
+        let mut db = db();
+        let good = note("Good", "good body");
+        db.upsert_capture(&good).unwrap();
+        db.upsert_capture_embedding(&good.id, "m", &hash_of(&good), &[1.0, 0.0])
+            .unwrap();
+        // Rows written before upsert validation (or by corruption),
+        // inserted directly: inf/NaN components and a non-unit huge
+        // vector that would clear the floor on magnitude alone.
+        for (title, raw) in [
+            ("Inf", vec![f32::INFINITY, 0.0]),
+            ("Nan", vec![f32::NAN, 0.0]),
+            ("Huge", vec![1e20, 0.0]),
+            ("Scaled", vec![2.0, 0.0]),
+        ] {
+            let capture = note(title, "corrupt body");
+            db.upsert_capture(&capture).unwrap();
+            db.conn
+                .execute(
+                    "INSERT INTO capture_embeddings (capture_id, model_id, content_hash, dims, vec)
+                     VALUES (?1, 'm', 'h', 2, ?2)",
+                    params![capture.id.to_string(), encode_f32_le(&raw)],
+                )
+                .unwrap();
+        }
+        let candidates = db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, good.id);
+        assert!((candidates[0].1 - 1.0).abs() < 1e-6);
     }
 }
