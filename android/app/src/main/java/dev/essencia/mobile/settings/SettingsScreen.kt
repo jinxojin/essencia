@@ -384,11 +384,13 @@ private fun SettingsLocalModelsPageHost(
             val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
             if (textPath.isEmpty() && speechPath.isEmpty()) return@launch
             withContext(Dispatchers.IO) {
-                runCatching {
+                try {
                     currentTransport.warmProcessingEngine(
                         textPath,
                         speechPath,
                     )
+                } catch (_: Throwable) {
+                    // Best-effort prewarm; failures surface when processing runs.
                 }
             }
         }

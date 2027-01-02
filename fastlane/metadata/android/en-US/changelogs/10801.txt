@@ -1,6 +1,6 @@
 Essencia v0.8.1
 
-- Reprocess split button: Reprocess completed captures with one-time engine, re-transcribe, or Tape type overrides. Settings stay unchanged.
-- Compact toolbar: Edit, Share, and Trash sit beside Process or Reprocess on one row.
-- Silent Tapes: Noise-only audio skips speaker separation and stops invented summaries.
-- Fixes: Instant Share-sheet refresh, safer model download caps, WAV decoding fix, faster tabs, and stable-only updates.
+- Reprocess split button with one-time engine, re-transcribe, and Tape type overrides.
+- Tape tools: 1x to 2x playback speed, tap transcript lines to seek, .srt and .txt export, and external audio import.
+- Voice ID sync and backup: Saved voice profiles and speaker turns now sync and back up across devices.
+- Fixes: Silent-audio filtering, instant Share refresh, safer downloads, and peer sync connection limits.

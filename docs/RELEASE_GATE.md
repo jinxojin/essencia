@@ -57,6 +57,7 @@ Checks, each of which must exit 0:
 | cargo-test-workspace | `cargo test --workspace` |
 | cargo-test-core-nodeps | `cargo test -p essencia-core --no-default-features` |
 | cargo-test-transport-iroh | `cargo test -p essencia-transport --features iroh` |
+| notices-check | `python3 scripts/check-notices.py` |
 | icons-check | `python3 scripts/gen_icons.py --check` |
 | mascots-check | `python3 scripts/gen_mascots.py --check` |
 | tokens-parity | `python3 scripts/gen_tokens.py --check` |
@@ -210,9 +211,16 @@ Partial automation:
 scripts/release-gate.sh --tag v0.x.y
 ```
 
-It checks that the tag is **annotated** (`git cat-file -t` = `tag`) and that
-its body carries grouped changelog sections (Features / Fixes / Refactors /
-CI-Docs) per `AGENTS.md` rule 7.
+It checks that:
+- the tag is **annotated** (`git cat-file -t` = `tag`) and its body carries
+  grouped changelog sections (Features / Fixes / Refactors / CI-Docs / `### `)
+  per `AGENTS.md` rule 7 (`tag-integrity`);
+- `CHANGELOG.md` contains `## [<tag>]` (`changelog-heading`);
+- `docs/releases/<tag>-whats-new.md` exists and passes
+  `scripts/check-ste100-docs.py --file` (`whats-new-ste100`);
+- `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` exists, stays
+  `<= 500` bytes, and passes `check-ste100-docs.py --file`
+  (`fastlane-changelog`).
 
 The maintainer still confirms, by hand:
 

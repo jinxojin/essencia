@@ -304,10 +304,46 @@ run_gate_e() {
         note_row E "tag-integrity" "fail" "'$TAG' has no changelog body (AGENTS.md rule 6)"
         return
     fi
-    if printf '%s' "$message" | grep -qiE "features|fixes|refactor|ci|docs"; then
+    if printf '%s' "$message" | grep -qiE "features|fixes|refactor|ci|docs|^### "; then
         note_row E "tag-integrity" "pass" "annotated with grouped changelog"
     else
         note_row E "tag-integrity" "fail" "changelog lacks Features/Fixes/Refactors/CI groups"
+    fi
+
+    if [ -f "CHANGELOG.md" ] && grep -qE "^## \[${TAG}\]" "CHANGELOG.md"; then
+        note_row E "changelog-heading" "pass" "CHANGELOG.md contains ## [$TAG]"
+    else
+        note_row E "changelog-heading" "fail" "CHANGELOG.md missing ## [$TAG]"
+    fi
+
+    local whats_new="docs/releases/${TAG}-whats-new.md"
+    if [ -f "$whats_new" ]; then
+        if python3 scripts/check-ste100-docs.py --file "$whats_new"; then
+            note_row E "whats-new-ste100" "pass" "$whats_new passed STE100"
+        else
+            note_row E "whats-new-ste100" "fail" "$whats_new failed STE100"
+        fi
+    else
+        note_row E "whats-new-ste100" "fail" "missing $whats_new"
+    fi
+
+    if [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+        local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}" patch="${BASH_REMATCH[3]}"
+        local code=$(( 10000 + 10#$major * 10000 + 10#$minor * 100 + 10#$patch ))
+        local fastlane="fastlane/metadata/android/en-US/changelogs/${code}.txt"
+        if [ -f "$fastlane" ]; then
+            local bytes
+            bytes="$(wc -c < "$fastlane" | tr -d ' ')"
+            if [ "$bytes" -le 500 ] && python3 scripts/check-ste100-docs.py --file "$fastlane"; then
+                note_row E "fastlane-changelog" "pass" "$fastlane (${bytes}B <= 500B, STE100 ok)"
+            else
+                note_row E "fastlane-changelog" "fail" "$fastlane (${bytes}B or STE100 failed)"
+            fi
+        else
+            note_row E "fastlane-changelog" "fail" "missing $fastlane"
+        fi
+    else
+        note_row E "fastlane-changelog" "fail" "could not derive versionCode from '$TAG'"
     fi
 }
 
