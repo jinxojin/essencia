@@ -335,15 +335,19 @@ impl BlobReceiver {
                 Ok(None)
             }
             Message::BlobChunk { hash, offset, data } => {
-                let decoded = URL_SAFE_NO_PAD
-                    .decode(data)
-                    .map_err(|_| BlobError::BadChunkEncoding)?;
+                // Validate state before decoding: a discarded blob
+                // must never pay (or fail on) base64 decoding — its
+                // documented outcome is discard + ACK false at End,
+                // whatever the chunk bytes look like — and an active
+                // blob rejects oversized chunks by encoded length
+                // before allocating the decoded copy.
                 if let Some(discarding) = &mut self.discarding {
                     if discarding.hash != *hash {
                         return Err(BlobError::Protocol("chunk for non-discarded blob"));
                     }
-                    discarding.remaining =
-                        discarding.remaining.saturating_sub(decoded.len() as u64);
+                    discarding.remaining = discarding
+                        .remaining
+                        .saturating_sub(decoded_len_estimate(data.len()));
                     return Ok(None);
                 }
                 let current = self
@@ -356,10 +360,21 @@ impl BlobReceiver {
                 if *offset != current.buf.len() as u64 {
                     return Err(BlobError::Protocol("chunk out of order"));
                 }
-                current.buf.extend_from_slice(&decoded);
-                if current.buf.len() as u64 > current.size {
+                let remaining = current.size - current.buf.len() as u64;
+                let decoded_len = decoded_len_estimate(data.len());
+                if decoded_len > BLOB_CHUNK_BYTES as u64 {
+                    return Err(BlobError::Protocol("chunk exceeds 64 KiB chunk size"));
+                }
+                if decoded_len > remaining {
                     return Err(BlobError::Protocol("chunks exceed declared size"));
                 }
+                let decoded = URL_SAFE_NO_PAD
+                    .decode(data)
+                    .map_err(|_| BlobError::BadChunkEncoding)?;
+                if decoded.len() as u64 > remaining {
+                    return Err(BlobError::Protocol("chunks exceed declared size"));
+                }
+                current.buf.extend_from_slice(&decoded);
                 Ok(None)
             }
             Message::BlobEnd { hash } => {
@@ -426,6 +441,20 @@ impl BlobReceiver {
     pub fn take_completed(&mut self) -> Vec<(String, Vec<u8>)> {
         std::mem::take(&mut self.completed)
     }
+}
+
+/// Exact decoded length of a valid unpadded base64 string of
+/// `encoded_len` chars (an upper bound for invalid lengths, which
+/// the decoder then rejects). Lets the receiver bound a chunk
+/// before allocating its decoded copy.
+fn decoded_len_estimate(encoded_len: usize) -> u64 {
+    let full = (encoded_len / 4) as u64 * 3;
+    let tail = match encoded_len % 4 {
+        0 => 0,
+        2 => 1,
+        _ => 2,
+    };
+    full + tail
 }
 
 fn is_blake3_hex(hash: &str) -> bool {
@@ -497,6 +526,73 @@ mod tests {
         let ack = send_all(&mut sender, &mut receiver);
         assert_eq!(ack, Some(Message::BlobAck { hash, ok: true }));
         assert_eq!(receiver.completed()[0].1, Vec::<u8>::new());
+    }
+
+    #[test]
+    #[test]
+    fn oversized_chunk_is_rejected_before_extending_and_receiver_recovers() {
+        let data = b"tiny".to_vec();
+        let hash = content_hash(&data);
+        let mut receiver = BlobReceiver::default();
+        receiver
+            .handle(&Message::BlobBegin {
+                hash: hash.clone(),
+                size: data.len() as u64,
+            })
+            .unwrap();
+        // A chunk far larger than the declared blob (and than the
+        // 64 KiB protocol chunk) is rejected without touching buf.
+        let err = receiver.handle(&Message::BlobChunk {
+            hash: hash.clone(),
+            offset: 0,
+            data: URL_SAFE_NO_PAD.encode(vec![7u8; BLOB_CHUNK_BYTES + 1]),
+        });
+        assert!(matches!(err, Err(BlobError::Protocol(_))), "{err:?}");
+        // The correct chunk still completes the blob afterwards.
+        receiver
+            .handle(&Message::BlobChunk {
+                hash: hash.clone(),
+                offset: 0,
+                data: URL_SAFE_NO_PAD.encode(&data),
+            })
+            .unwrap();
+        let ack = receiver
+            .handle(&Message::BlobEnd { hash: hash.clone() })
+            .unwrap();
+        assert_eq!(
+            ack,
+            Some(Message::BlobAck {
+                hash: hash.clone(),
+                ok: true
+            })
+        );
+        assert_eq!(receiver.completed(), [(hash, data)]);
+    }
+
+    #[test]
+    fn discarded_blob_never_decodes_chunk_data() {
+        // Garbage base64 in discard mode is not a fatal encoding
+        // error: the blob is discarded and ACKed false at End.
+        let mut receiver = BlobReceiver::default();
+        let hash = "a".repeat(64);
+        receiver
+            .handle(&Message::BlobBegin {
+                hash: hash.clone(),
+                size: MAX_BLOB_BYTES + 1,
+            })
+            .unwrap();
+        receiver
+            .handle(&Message::BlobChunk {
+                hash: hash.clone(),
+                offset: 0,
+                data: "!!!not-base64!!!".to_string(),
+            })
+            .unwrap();
+        let ack = receiver
+            .handle(&Message::BlobEnd { hash: hash.clone() })
+            .unwrap();
+        assert_eq!(ack, Some(Message::BlobAck { hash, ok: false }));
+        assert!(receiver.completed().is_empty());
     }
 
     #[test]
