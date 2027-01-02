@@ -1,6 +1,12 @@
 package dev.essencia.mobile
 
+import dev.essencia.mobile.capture.MAX_SHARED_IMAGE_BATCH
+import dev.essencia.mobile.capture.MAX_SHARED_LINK_URL_CHARS
+import dev.essencia.mobile.capture.MAX_SHARED_TEXT_CODE_POINTS
 import dev.essencia.mobile.capture.SharedWebLink
+import dev.essencia.mobile.capture.capCodePoints
+import dev.essencia.mobile.capture.capSharedBatch
+import dev.essencia.mobile.capture.capSharedText
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.capture.sharedTextWebLink
@@ -19,6 +25,38 @@ class SharedTextTest {
         assertEquals(60, sharedTextTitle(longLine).length)
         assertEquals("Shared note", sharedTextTitle("   \n\t  "))
         assertEquals("Shared note", sharedTextTitle(""))
+    }
+
+    @Test
+    fun titleCapNeverSplitsASurrogatePair() {
+        // 59 ASCII chars + one astral emoji = 60 code points, 61 chars.
+        val line = "x".repeat(59) + "\uD83D\uDE00" + "tail"
+        val title = sharedTextTitle(line)
+        assertEquals(60, title.codePointCount(0, title.length))
+        assertEquals("x".repeat(59) + "\uD83D\uDE00", title)
+        assertEquals("abc", capCodePoints("abcdef", 3))
+        assertEquals("abc", capCodePoints("abc", 3))
+    }
+
+    @Test
+    fun sharedTextAndBatchCapsAreBackstops() {
+        val huge = "y".repeat(MAX_SHARED_TEXT_CODE_POINTS + 5)
+        assertEquals(MAX_SHARED_TEXT_CODE_POINTS, capSharedText(huge).length)
+        assertEquals("short", capSharedText("short"))
+        val batch = (1..50).map { "uri-$it" } + listOf("uri-1", "uri-2")
+        val capped = capSharedBatch(batch)
+        assertEquals(MAX_SHARED_IMAGE_BATCH, capped.size)
+        assertEquals("uri-1", capped.first())
+        assertEquals(listOf("a", "b"), capSharedBatch(listOf("a", "a", "b")))
+    }
+
+    @Test
+    fun overLongStandaloneUrlStaysANote() {
+        val url = "https://example.com/" + "a".repeat(MAX_SHARED_LINK_URL_CHARS)
+        assertNull(sharedTextWebLink(url))
+        val atCap = "https://example.com/" +
+            "a".repeat(MAX_SHARED_LINK_URL_CHARS - "https://example.com/".length)
+        assertEquals(atCap, sharedTextWebLink(atCap)?.url)
     }
 
     @Test
