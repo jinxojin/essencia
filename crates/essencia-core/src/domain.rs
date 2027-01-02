@@ -183,6 +183,11 @@ pub struct Capture {
     /// Distinct from `stamp.deleted` (sync tombstone, ADR-0005/HANDOFF D8).
     #[serde(default)]
     pub trashed_at: Option<String>,
+    /// Structured speaker turns for Tape captures (AI field group; `None`
+    /// when absent/legacy so v0.8.0 payloads and existing sync vectors stay
+    /// byte-identical, `Some(vec![])` when explicitly cleared on re-transcribe).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tape_segments: Option<Vec<crate::diarization::AttributedSegment>>,
     /// Sync metadata (user stamp).
     pub stamp: SyncStamp,
 }
@@ -211,6 +216,7 @@ impl Capture {
             audio_asset: None,
             collection_ids: Vec::new(),
             trashed_at: None,
+            tape_segments: None,
             stamp,
         }
     }
@@ -416,6 +422,70 @@ impl Default for SyncPrefs {
 
 /// Maximum tags kept per capture; matches the desktop write-path cap.
 pub const MAX_TAGS_PER_CAPTURE: usize = 8;
+
+/// Synced voice profile payload (zero `chrono` dependency for desktop parity).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedSpeakerProfile {
+    pub id: EntityId,
+    pub display_name: String,
+    pub is_self: bool,
+    pub embedding_b64: String,
+    pub sample_count: u32,
+    pub updated_at: String,
+    pub stamp: SyncStamp,
+}
+
+impl SyncedSpeakerProfile {
+    /// Encodes raw embedding bytes using URL-safe base64 without padding.
+    pub fn encode_embedding_b64(bytes: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    /// Decodes `embedding_b64` back into raw embedding bytes.
+    pub fn decode_embedding_bytes(&self) -> Result<Vec<u8>, crate::sync::SyncError> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(self.embedding_b64.as_bytes())
+            .map_err(|_| crate::sync::SyncError::Invalid("invalid speaker embedding encoding"))
+    }
+
+    /// Validates a received speaker profile against its event header and
+    /// voiceprint invariants.
+    pub fn validate(
+        &self,
+        header_entity_id: &str,
+        header_op: crate::sync::Op,
+    ) -> Result<(), crate::sync::SyncError> {
+        use crate::sync::{Op, SyncError};
+        if self.id.as_str() != header_entity_id {
+            return Err(SyncError::Invalid("speaker profile id mismatch"));
+        }
+        if DeviceId::parse(self.stamp.device.as_str()).is_err() {
+            return Err(SyncError::Invalid("malformed stamp device id"));
+        }
+        if header_op == Op::Delete || self.stamp.deleted {
+            return Ok(());
+        }
+        let name_len = self.display_name.trim().chars().count();
+        if name_len == 0 || name_len > crate::diarization::MAX_SPEAKER_LABEL_CHARS {
+            return Err(SyncError::Invalid("invalid speaker display name"));
+        }
+        if self.sample_count < 1 {
+            return Err(SyncError::Invalid("invalid speaker sample count"));
+        }
+        let bytes = self.decode_embedding_bytes()?;
+        if bytes.len() != crate::diarization::EMBEDDING_BYTES {
+            return Err(SyncError::Invalid("invalid speaker embedding length"));
+        }
+        let vec = crate::diarization::decode_embedding(&bytes)
+            .map_err(|_| SyncError::Invalid("invalid speaker embedding"))?;
+        if crate::diarization::l2_normalize(&vec).is_none() {
+            return Err(SyncError::Invalid("zero-norm speaker embedding"));
+        }
+        Ok(())
+    }
+}
 
 /// Canonical tag for Tape/Meeting Mode captures (ADR-0111 §3 invariant
 /// tag, Tape Mode slice 1): every new meeting/tape capture carries it, so

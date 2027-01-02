@@ -952,13 +952,13 @@ impl TransportHandle {
                 }
                 enrichment.ai_status = out.ai_status.clone();
                 enrichment.ai_discarded_image = discard_image;
-                engine.enrich_capture(db, &enrichment)?;
                 if is_tape
                     && (out.transcript.is_none()
                         || (ignore_existing_transcript && precomputed_transcript.is_none()))
                 {
-                    db.replace_tape_segments(&entity.to_string(), &[])?;
+                    enrichment.tape_segments = Some(Vec::new());
                 }
+                engine.enrich_capture(db, &enrichment)?;
 
                 let mut seen_titles: std::collections::HashSet<String> = db
                     .tasks_for_capture(&entity.to_string())?

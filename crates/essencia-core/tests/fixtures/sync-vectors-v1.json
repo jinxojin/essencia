@@ -734,11 +734,438 @@
         "trashed_at": null
       },
       "name": "tombstone_delete"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d7",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape",
+          "work"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2000,
+            "seq": 0,
+            "speaker_label": "Speaker 1",
+            "speaker_profile_id": null,
+            "start_ms": 0,
+            "text": "Check the roadmap."
+          }
+        ],
+        "title": "Edited Tape Title",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d7",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2000,
+            "seq": 0,
+            "speaker_label": "Speaker 1",
+            "speaker_profile_id": null,
+            "start_ms": 0,
+            "text": "Check the roadmap."
+          }
+        ],
+        "title": "Stale Title",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "incoming_ai_only": true,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d7",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape",
+          "work"
+        ],
+        "title": "Edited Tape Title",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "tape_segments_ai_group_vs_user_edit__ai_after_user"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d8",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape",
+          "work"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2000,
+            "seq": 0,
+            "speaker_label": "Speaker 1",
+            "speaker_profile_id": null,
+            "start_ms": 0,
+            "text": "Check the roadmap."
+          }
+        ],
+        "title": "Edited Tape Title",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d8",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape",
+          "work"
+        ],
+        "title": "Edited Tape Title",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "incoming_ai_only": false,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d8",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2000,
+            "seq": 0,
+            "speaker_label": "Speaker 1",
+            "speaker_profile_id": null,
+            "start_ms": 0,
+            "text": "Check the roadmap."
+          }
+        ],
+        "title": "Stale Title",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "name": "tape_segments_ai_group_vs_user_edit__user_after_ai"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d9",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "Updated summary",
+        "tags": [
+          "tape"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2000,
+            "seq": 0,
+            "speaker_label": "Speaker 1",
+            "speaker_profile_id": null,
+            "start_ms": 0,
+            "text": "Check the roadmap."
+          }
+        ],
+        "title": "Golden",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d9",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "Updated summary",
+        "tags": [
+          "tape"
+        ],
+        "title": "Golden",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "incoming_ai_only": true,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d9",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2000,
+            "seq": 0,
+            "speaker_label": "Speaker 1",
+            "speaker_profile_id": null,
+            "start_ms": 0,
+            "text": "Check the roadmap."
+          }
+        ],
+        "title": "Golden",
+        "transcript": "Speaker 1: Check the roadmap.",
+        "trashed_at": null
+      },
+      "name": "tape_segments_legacy_none_preserves_local"
     }
   ],
   "pairing": {
     "device_id": "1111111111111111",
-    "ess1": "ESSA1:eyJ2IjoxLCJsYWJlbCI6IlBpeGVsIDgiLCJkZXZpY2VfaWQiOiIxMTExMTExMTExMTExMTExIiwieDI1NTE5X3B1YmxpYyI6IlhmN2RPMnZVZjItaWp1RmRscDFic09wVGQwMUlpOXI1M3h4dUFTU3o3eUkiLCJ2YXVsdF9rZXkiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibm9kZV9pZCI6Im5vZGUtZml4ZWQiLCJzZXJ2ZXJfdXJsIjpudWxsLCJjcmVhdGVkX2F0IjoxNzk2OTI3MzMyfQ",
+    "ess1": "ESSA2:AhERERERERERXf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yIHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwIKbm9kZS1maXhlZAAHUGl4ZWwgOC8POWsAAAAA",
     "expected_fingerprint": "6f27-fe45",
     "label": "Pixel 8",
     "node_id": "node-fixed",
@@ -1021,6 +1448,276 @@
       "expected": null,
       "name": "tamper_wrong_aad",
       "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "speaker_profile",
+      "event": {
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000f1",
+        "entity_kind": "speaker_profile",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e5",
+        "hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100010
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "_W7RbF_n_Mfd1f4HTgurDiYaTmUH1sWc_2SMNm9jYX7b_nC10pSTtcUCm1Nu2UBtxFadVhk4jBSabLmppBk75ZoghwV-EXF244av0SwwwAQW52jN4xtMf4Hr3xzi7G8ig7yJQ0uvfiK_EBf4oiyIVwnTfydW0_1q2WD-ikDAR4JnlOknG9XEJqQgU29vABWeClCrTwbqRQn8xVsvrSXZ2gX6y1RUhj5h2p9hynZYQS8IHeGvg4eomLBPH0dF5J1Ha5h5BQJt9K3E7KcVO6TTAXImtTouCHrcMPaboWoNiOy9X-J47cuboJ0j3yv11QGrzY8uwExFtYys7vLb68fjRtXoGYX9oYkd9P8ni1uQ2n7qHxVO_BYBTf0A0OzpSPdUsswQEbLDvWDLO0yuQ0JHK5c1jrlU49blxF3Ws7F72tP9ExldT5atnebaSKvtgGRMB4OwIBDCBXqHdMArm44zX-7Hhjl0M1uQqEqlpVMGxbwz_kgVOi05iAQrq4fgDql8agm0NWaYpnTcT2drlqd5zRpCZAp147JaxY827tE6GEMWQyinqIWMleXoiJfzcSzqZdGcj4EOYlCZ6UUWIWBKTDeR3HdFBB9y-wJiZqqhdV6_KzIqEYP7jq8XQb3YTPI2VcUnMcRIGYlTssHOMWBKpSAuigpUoIYygZqOMOlND5XbwL8z-l0HtYmOfvhjjH2zx44vP0axfi4XEjxxbM2kI_-stLguHZMs84Cv0Iz4IuPMQN2nSO9e4i2SH02P8mUcAyLsAeoInR-5pLR3O1hEfByvRBWvGdh6r9ufEhEPFW-Lya4TFBk_dAXfvP2G8GbaUpjv7eluX4DX7ekfi0EDKlYGv64uKsvQQQ7t-pBjLatLY8U87Y_ZipH4StpZE_0dEF6A1NSObm--a5OsDRV1gHQfnUXdE3lYJU29ZjpL7CEbiIjX52AXOYNtzwXivIHOL5rR_B2vmEJgmni_ILpTaQDMx3fdOtdNvtTmYl25y94EgI8VpPkDhB58NnltHv_zUBUo9RtIPxWsXsARqVi5zpDj3aIxGIGUMw0xqdb3swdT3ar8R9qWLAs3VA8zwE-mgdPd6aqNWQ_EdjF7uTDjNFSwMOqR2PSLZ1McqkkLJ1HRMlbMsCIcpv_QahQGnn6BVcTJkhMznQ5zV-m8I_6e1LeGzSDd4qTzWpBcb1fBd1OV5-dQHxnbCid_AXuINmMAJR--SQLBpriqqCpfEh28SSPuqBluAq3ObPf3kMbjLuQ1mjutxyWmatKC3YvBV27n3Rf4VbVq8qhKK0FlQ2d3yCuPeSLfVJno-1-S4Bj4M5SFtPeCDLV7eNH0tBt6AK8FAGVsNf13gmQQcwlrwVH705hCK0TOHcFMNC_kiij2bG_FkrvapwBlWFy5bcP5ijeQWL6fIL_YjI6cD-vjD5ozm3APW1BWxGqJtgsmTrOdGytxQMFYXzCvcmahnN2Rc6Q2f8MvWO1Am5pvqjVX2cGxkU-LjFHDtJtOhKhOQjfN1pICl3bsHFdfgBF54f_cuPokGMSdNHFm-gRKTRK8jjbSapUjyNGVJt70iiJYZxzcCc_OyDONr8UlaxtoJzoPCqUf84rC0_u9dagFhl7izcmkSTR5RUIlEm3Tgr_aDe4x2hRkdK-U4KQTSKOi4iZY_b2ezu1oamih-xStvv3qM-omtUyN3VHtvh1jAGxjqmN7-tHVJhU85FC3ZVcsCEI1btDjUtUdqBBRzdEucF9vMVLmHhuzZ9v-p1AoZYVjO_d1B6d486pSMCkOINEp-hoJFyLvrrqxKOYpkm87RKe8TKfnqI7LZE0dDdPXXpcJUrJZI6AdRnvWN7uOC0csXsBhbdFD8Ac0qb1MmGWNJwLBI-F4swe6X3pNdg_mpMbhpK68dg1nAUqMwk5deXAk9ord-95tf4rRxhUC3oCBtxsU6eNjAvs7wXOARLK2Z_m3oOhLkDFP7vq3i_6ZdggpdDDX9eZkmNTtoTtiA0jN90CzO2murPgIbHX6sWrCuP2tJvoxGxPpCITc_JeiIz8l36vLiDeoUM7GWgcN9YFyHoUzg5cqZdkOuTwuTp4FnAgWi8Ib8jhqKplBrYNFlzsyc7g-S0bfAYNZ6xeoR1lFWfUrdYmrWBGJ7mNxXnnB6QarnRtH9Ia265uCM6W2W0OWoMhIi978ZWE",
+          "nonce": "VVVVVVVVVVVVVVVV",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "display_name": "Alice",
+        "embedding_b64": "LvlkPy755D4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "id": "01890a5d-0000-7000-8000-0000000000f1",
+        "is_self": true,
+        "sample_count": 2,
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100010
+          }
+        },
+        "updated_at": "2026-12-30T10:00:00"
+      },
+      "name": "speaker_profile",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "speaker_profile",
+      "event": {
+        "created_at": null,
+        "device_id": "2222222222222222",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000f2",
+        "entity_kind": "speaker_profile",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e6",
+        "hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100011
+        },
+        "op": "delete",
+        "payload": {
+          "ciphertext": "Fa2w9DxWt9TX0x4cNw_58xpNH29ZxbLTmBT4QGLdWmRPz-3UE8_ZTkm82YqE_7yuhtgo0v4BoMlIMYavAzvGwVvwiCan7-mh-tvpZ7Q6IcMC9d_MGXgQ-DqZAw8-WK5ai2ovV2XNy8d1q54cwymSO-4NleK_nJETRRHyEXNoFfx00Nx0ZhNFtd7HX1BB8QuH8klA6LRGJoQtG7-pSduwgnkKW-OLLXxaTLk7hWHWss7dF7THqyOTrsSt2YA1QJjfsCfrdgBT0EOT_e87l_4vgaSh0TfZX4zXT4vQUErvCr8XZAHPJML6ndL4Nm48W20U42wBuw46p0v0qvvlcPuQ-hgGXvXADrbDZYA",
+          "nonce": "ZmZmZmZmZmZmZmZm",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "display_name": "Bob",
+        "embedding_b64": "",
+        "id": "01890a5d-0000-7000-8000-0000000000f2",
+        "is_self": false,
+        "sample_count": 1,
+        "stamp": {
+          "deleted": true,
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100011
+          }
+        },
+        "updated_at": "2026-12-30T10:05:00"
+      },
+      "name": "speaker_profile_tombstone",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "capture",
+      "event": {
+        "ai_device": "2222222222222222",
+        "ai_hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100013
+        },
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c5",
+        "entity_kind": "capture",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e7",
+        "hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100012
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "uOBhzHxvcdsgFVPin3C4Zu42pEbIyCasf5AOiClAPyq0f1iWjMmuxToCjgR2Un-ZBldTJll6yf1bS26_ddQZK0IgrLWzlOK2BeNEhIQ6tF0PPHEKzpHrsFBIobqvT9RsjGEad74yltRGtiymsoPxRh9XWMBDIb-FKyx7nock5Khf1vJvb1nPbkrktsQIpR6p9Q3qGX9on1GR4VR9_5fTWGE70zWf3uO1OKM1gNfzYL3UjRQShIvDmTwetBSFXv0vLZY5tDIuqdfl-hP8g4ZLZZCHxilybjh0UCMMB_vzEyQ6uD_pqwdBei5f53zJYUSKwoqfhrxA0Y_Ygx2aZPfEajwpjZjobYArYb0bWFcPCGcDfxl4gEEOaZa7CsgrxCE9dwDmFy5FTKIkB6HUbX8FwI1I2m5tZjmLUAOJj6WRL1w5XZes4PiIdHpi_V0E3sY6plbneon7WnvWq5-B3W8eScImVaCaZ6w_FSgtkBjXtj_3NEV1QqPNO9rugsd0cpMpjkHuzx8cFdF52B8EutwJO7sMris_BJv4xAeMhA8Bz_OpVL71GXD9uvjEL0B50QXI5I5hD40YPUrWWt-baSerIfJEPIwCjWhW2AUk9j6uRMU6hz0_oCWxB5oPRrTcSW2MPKSAECBYNKz8h3IhZiJIhRmMNjuOgiccJQRi5R2_sVRpLiwDbjC7_JIE98AnDV4XdyL-vvVFyGgqDFH8AjTSWQ7ReDbcJANP0hIGBEFROoJF0LchCk_nbU6r2CfQtgqkj71uduWGFuOlDQKVN05LJhLFHDKbpZVTPzx3WjD4AsS37LQD9qatabQBTRZuB7Gu3J9K8iL0ySYAvUhhjB0BBuRJR39VIbcb_X7MI10P9hbhOLnfGhCKDc_hczKu9J42UWkhO6PuJD7XrZHniMltFoq3V1q-6osjgoX50F118rVCE75XVpRlEquuGA9n07W0GGsEv39ggsaaT7g0lPYHea3IE6qpqN2w5wYdz5ohZhKHess783rFloqn4V4y7np3p94VtIQI4xpFcrGt1fOykuea1pj8uRfAxUNR2COMhtZCABj4l7IlzykG4Lku_8xPL42c_8AelzC36OFEYdnY1drnNWVJBLq_WlKL0z1LbMct-jwT8UEATiI7RxBmcUIVjC_CZoliH0tL_7qeYE8ShTMQ5Mqyz_6bu8bVUlsvkYDtE6yafgAWOgDUqPXg3xxKgzgDYzZb_A",
+          "nonce": "d3d3d3d3d3d3d3d3",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100013
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000c5",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100012
+          }
+        },
+        "summary": "",
+        "tags": [
+          "tape"
+        ],
+        "tape_segments": [
+          {
+            "cluster_id": 0,
+            "end_ms": 2500,
+            "seq": 0,
+            "speaker_label": "Alice",
+            "speaker_profile_id": "01890a5d-0000-7000-8000-0000000000f1",
+            "start_ms": 0,
+            "text": "Hello world."
+          },
+          {
+            "cluster_id": 1,
+            "end_ms": 4800,
+            "seq": 1,
+            "speaker_label": "Speaker 2",
+            "speaker_profile_id": null,
+            "start_ms": 2600,
+            "text": "Good morning."
+          }
+        ],
+        "title": "Golden",
+        "transcript": "Alice: Hello world.\nSpeaker 2: Good morning.",
+        "trashed_at": null
+      },
+      "name": "capture_with_tape_segments",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    }
+  ],
+  "speaker_self_race": [
+    {
+      "expected_winner_id": "01890a5d-0000-7000-8000-0000000000a2",
+      "first": {
+        "id": "01890a5d-0000-7000-8000-0000000000a1",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200050
+          }
+        }
+      },
+      "name": "same_hlc_higher_device_wins__low_then_high",
+      "second": {
+        "id": "01890a5d-0000-7000-8000-0000000000a2",
+        "stamp": {
+          "deleted": false,
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200050
+          }
+        }
+      }
+    },
+    {
+      "expected_winner_id": "01890a5d-0000-7000-8000-0000000000a2",
+      "first": {
+        "id": "01890a5d-0000-7000-8000-0000000000a2",
+        "stamp": {
+          "deleted": false,
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200050
+          }
+        }
+      },
+      "name": "same_hlc_higher_device_wins__high_then_low",
+      "second": {
+        "id": "01890a5d-0000-7000-8000-0000000000a1",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200050
+          }
+        }
+      }
+    },
+    {
+      "expected_winner_id": "01890a5d-0000-7000-8000-0000000000a1",
+      "first": {
+        "id": "01890a5d-0000-7000-8000-0000000000a1",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200060
+          }
+        }
+      },
+      "name": "newer_hlc_wins_regardless_of_device",
+      "second": {
+        "id": "01890a5d-0000-7000-8000-0000000000a2",
+        "stamp": {
+          "deleted": false,
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200050
+          }
+        }
+      }
+    },
+    {
+      "expected_winner_id": "01890a5d-0000-7000-8000-0000000000a9",
+      "first": {
+        "id": "01890a5d-0000-7000-8000-0000000000a1",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200070
+          }
+        }
+      },
+      "name": "same_hlc_same_device_higher_id_wins",
+      "second": {
+        "id": "01890a5d-0000-7000-8000-0000000000a9",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200070
+          }
+        }
+      }
     }
   ],
   "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",

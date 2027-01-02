@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{CryptoError, SealedEnvelope, VaultKey, event_aad};
-use crate::domain::{Capture, Collection, SpaceEvent, SyncPrefs, Task};
+use crate::domain::{Capture, Collection, SpaceEvent, SyncPrefs, SyncedSpeakerProfile, Task};
 use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
 
@@ -30,7 +30,13 @@ pub enum EntityKind {
     Collection,
     /// Vault-synced sync preferences singleton (`vault_meta` row).
     SyncPrefs,
+    /// `speaker_profiles` row (Voice ID voiceprint + display metadata).
+    SpeakerProfile,
 }
+
+/// Prefix used when storing `EntityKind::SpeakerProfile` rows inside the
+/// immutable `0008` `sync_events` table under `entity_kind = 'collection'`.
+pub const SPEAKER_PROFILE_LOG_PREFIX: &str = "speaker_profile:";
 
 impl EntityKind {
     /// Wire/SQL value.
@@ -41,6 +47,7 @@ impl EntityKind {
             Self::SpaceEvent => "event",
             Self::Collection => "collection",
             Self::SyncPrefs => "sync_prefs",
+            Self::SpeakerProfile => "speaker_profile",
         }
     }
 
@@ -52,8 +59,42 @@ impl EntityKind {
             "event" => Some(Self::SpaceEvent),
             "collection" => Some(Self::Collection),
             "sync_prefs" => Some(Self::SyncPrefs),
+            "speaker_profile" => Some(Self::SpeakerProfile),
             _ => None,
         }
+    }
+}
+
+/// Encodes `(kind, entity_id)` for storage in migration `0008`'s `sync_events`
+/// table, whose `CHECK` constraint only allows `capture`, `task`, `event`, and
+/// `collection`.
+pub fn encode_log_kind_and_id(kind: EntityKind, entity_id: &str) -> (&'static str, String) {
+    match kind {
+        EntityKind::SyncPrefs => ("collection", crate::domain::SYNC_PREFS_ENTITY_ID.to_owned()),
+        EntityKind::SpeakerProfile => (
+            "collection",
+            format!("{SPEAKER_PROFILE_LOG_PREFIX}{entity_id}"),
+        ),
+        other => (other.as_str(), entity_id.to_owned()),
+    }
+}
+
+/// Inverse of [`encode_log_kind_and_id`] when reading rows back from
+/// `sync_events`.
+pub fn decode_log_kind_and_id(
+    stored_kind: &str,
+    stored_entity_id: &str,
+) -> Option<(EntityKind, String)> {
+    match (stored_kind, stored_entity_id) {
+        ("collection", crate::domain::SYNC_PREFS_ENTITY_ID) => Some((
+            EntityKind::SyncPrefs,
+            crate::domain::SYNC_PREFS_ENTITY_ID.to_owned(),
+        )),
+        ("collection", id) => match id.strip_prefix(SPEAKER_PROFILE_LOG_PREFIX) {
+            Some(bare) => Some((EntityKind::SpeakerProfile, bare.to_owned())),
+            None => Some((EntityKind::Collection, id.to_owned())),
+        },
+        (k, id) => Some((EntityKind::parse(k)?, id.to_owned())),
     }
 }
 
@@ -272,6 +313,34 @@ impl SyncEvent {
             prefs,
         )
     }
+
+    /// Convenience: build a speaker-profile upsert or tombstone event.
+    /// Tombstones clear `embedding_b64` and `is_self` BEFORE sealing so no
+    /// voiceprint bytes ever leave the device on delete.
+    pub fn speaker_profile_upsert(
+        vault: &VaultKey,
+        profile: &SyncedSpeakerProfile,
+    ) -> Result<Self, SyncError> {
+        let mut clean = profile.clone();
+        if clean.stamp.deleted {
+            clean.embedding_b64.clear();
+            clean.is_self = false;
+        }
+        let op = if clean.stamp.deleted {
+            Op::Delete
+        } else {
+            Op::Upsert
+        };
+        Self::seal(
+            vault,
+            clean.stamp.device.clone(),
+            clean.stamp.hlc,
+            EntityKind::SpeakerProfile,
+            clean.id.as_str(),
+            op,
+            &clean,
+        )
+    }
 }
 
 /// A transport-level batch (the unit a peer acknowledges).
@@ -312,6 +381,23 @@ pub fn should_apply(
     match local {
         None => true,
         Some(local) => (incoming.hlc, &incoming.device) > (local.hlc, &local.device),
+    }
+}
+
+/// Deterministic tie-break for the single `is_self = 1` speaker profile slot
+/// across devices: highest `(hlc, device, id)` wins.
+pub fn incoming_wins_self_slot(
+    existing_self: Option<(&crate::domain::SyncStamp, &str)>,
+    incoming_stamp: &crate::domain::SyncStamp,
+    incoming_id: &str,
+) -> bool {
+    match existing_self {
+        None => true,
+        Some((_, existing_id)) if existing_id == incoming_id => true,
+        Some((existing, existing_id)) => {
+            (incoming_stamp.hlc, &incoming_stamp.device, incoming_id)
+                > (existing.hlc, &existing.device, existing_id)
+        }
     }
 }
 

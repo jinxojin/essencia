@@ -271,6 +271,7 @@ fn convert_desktop_capture(
         audio_asset,
         collection_ids,
         trashed_at,
+        tape_segments: None,
         stamp: raw.stamp.unwrap_or_else(SyncStamp::legacy),
     })
 }

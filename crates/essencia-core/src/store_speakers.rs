@@ -6,14 +6,17 @@
 //! capture's `0009` FTS5 row inside the same SQLite transaction so search
 //! matches the new speaker label immediately.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::diarization::{
     AttributedSegment, decode_embedding, encode_embedding, format_attributed_transcript,
     l2_normalize, merge_embedding_running_avg, merge_speaker_clusters, rename_speaker_in_segments,
 };
-use crate::ids::EntityId;
+use crate::domain::{SyncStamp, SyncedSpeakerProfile};
+use crate::hlc::Hlc;
+use crate::ids::{DeviceId, EntityId};
 use crate::store::{Database, StoreError};
+use crate::sync::{SyncEvent, incoming_wins_self_slot};
 
 /// Stored local voice profile row (`deleted = 0` when returned by list).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,6 +301,158 @@ impl Database {
         self.upsert_speaker_profile(&id, trimmed, is_self, &blob, sample_count, now)?;
         Ok(id)
     }
+
+    /// Reads one speaker profile row including tombstones (`deleted = 1`).
+    pub fn speaker_profile_raw(&self, id: &str) -> Result<Option<SpeakerProfile>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT id, display_name, is_self, embedding_blob, sample_count,
+                        hlc, device_id, deleted, updated_at
+                 FROM speaker_profiles
+                 WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(SpeakerProfile {
+                        id: row.get(0)?,
+                        display_name: row.get(1)?,
+                        is_self: row.get::<_, i64>(2)? != 0,
+                        embedding_blob: row.get(3)?,
+                        sample_count: row.get::<_, u32>(4)?,
+                        hlc: row.get(5)?,
+                        device_id: row.get(6)?,
+                        deleted: row.get::<_, i64>(7)? != 0,
+                        updated_at: row.get(8)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StoreError::from)
+    }
+
+    /// Atomically applies a synced speaker profile (or tombstone), resolves
+    /// any concurrent `is_self` race deterministically, appends the sync event,
+    /// and optionally updates metadata (e.g. `last_hlc`).
+    pub fn upsert_speaker_profile_logged(
+        &mut self,
+        profile: &SyncedSpeakerProfile,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        let id = profile.id.as_str();
+        let hlc_str = profile.stamp.hlc.encode();
+        let device_str = profile.stamp.device.as_str();
+
+        if profile.stamp.deleted {
+            tx.execute(
+                "INSERT INTO speaker_profiles
+                    (id, display_name, is_self, embedding_blob, sample_count, hlc, device_id, deleted, updated_at)
+                 VALUES (?1, ?2, 0, X'', ?3, ?4, ?5, 1, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    is_self = 0,
+                    embedding_blob = X'',
+                    sample_count = excluded.sample_count,
+                    hlc = excluded.hlc,
+                    device_id = excluded.device_id,
+                    deleted = 1,
+                    updated_at = excluded.updated_at",
+                params![
+                    id,
+                    profile.display_name.trim(),
+                    profile.sample_count.max(1),
+                    hlc_str,
+                    device_str,
+                    profile.updated_at,
+                ],
+            )?;
+        } else {
+            let embedding_bytes = profile
+                .decode_embedding_bytes()
+                .map_err(|e| StoreError::InvalidInput(e.to_string()))?;
+            let effective_is_self = if profile.is_self {
+                let existing = active_self_speaker_stamp_on(&tx)?;
+                let existing_ref = existing.as_ref().map(|(s, eid)| (s, eid.as_str()));
+                if incoming_wins_self_slot(existing_ref, &profile.stamp, id) {
+                    tx.execute(
+                        "UPDATE speaker_profiles SET is_self = 0 WHERE is_self = 1 AND id != ?1",
+                        params![id],
+                    )?;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            tx.execute(
+                "INSERT INTO speaker_profiles
+                    (id, display_name, is_self, embedding_blob, sample_count, hlc, device_id, deleted, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    is_self = excluded.is_self,
+                    embedding_blob = excluded.embedding_blob,
+                    sample_count = excluded.sample_count,
+                    hlc = excluded.hlc,
+                    device_id = excluded.device_id,
+                    deleted = 0,
+                    updated_at = excluded.updated_at",
+                params![
+                    id,
+                    profile.display_name.trim(),
+                    i64::from(effective_is_self),
+                    embedding_bytes,
+                    profile.sample_count.max(1),
+                    hlc_str,
+                    device_str,
+                    profile.updated_at,
+                ],
+            )?;
+        }
+
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+}
+
+fn active_self_speaker_stamp_on(
+    conn: &rusqlite::Connection,
+) -> Result<Option<(SyncStamp, String)>, StoreError> {
+    let row = conn
+        .query_row(
+            "SELECT id, hlc, device_id FROM speaker_profiles
+             WHERE deleted = 0 AND is_self = 1 LIMIT 1",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.map(|(id, hlc, device)| {
+        let stamp = SyncStamp {
+            hlc: if hlc.is_empty() {
+                Hlc::ZERO
+            } else {
+                Hlc::decode(&hlc).unwrap_or(Hlc::ZERO)
+            },
+            device: if device.is_empty() {
+                DeviceId::legacy()
+            } else {
+                DeviceId::parse(&device).unwrap_or_else(|_| DeviceId::legacy())
+            },
+            deleted: false,
+        };
+        (stamp, id)
+    }))
 }
 
 /// Re-materializes `captures.transcript` and rebuilds the capture's `0009`
@@ -331,7 +486,7 @@ fn rematerialize_transcript_on(
     Ok(())
 }
 
-fn list_tape_segments_on(
+pub(crate) fn list_tape_segments_on(
     conn: &rusqlite::Connection,
     capture_id: &str,
 ) -> Result<Vec<AttributedSegment>, StoreError> {
@@ -354,6 +509,40 @@ fn list_tape_segments_on(
     })?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StoreError::from)
+}
+
+pub(crate) fn replace_tape_segments_fk_safe_on(
+    conn: &rusqlite::Connection,
+    capture_id: &str,
+    segments: &[AttributedSegment],
+) -> Result<(), StoreError> {
+    conn.execute(
+        "DELETE FROM tape_segments WHERE capture_id = ?1",
+        params![capture_id],
+    )?;
+    let mut check_stmt = conn.prepare("SELECT 1 FROM speaker_profiles WHERE id = ?1")?;
+    let mut stmt = conn.prepare(
+        "INSERT INTO tape_segments
+            (capture_id, seq, start_ms, end_ms, cluster_id, speaker_profile_id, speaker_label, text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    for seg in segments {
+        let safe_pid = match seg.speaker_profile_id.as_deref() {
+            Some(pid) if check_stmt.exists(params![pid])? => Some(pid),
+            _ => None,
+        };
+        stmt.execute(params![
+            capture_id,
+            i64::from(seg.seq),
+            seg.start_ms as i64,
+            seg.end_ms as i64,
+            i64::from(seg.cluster_id),
+            safe_pid,
+            seg.speaker_label,
+            seg.text,
+        ])?;
+    }
+    Ok(())
 }
 
 fn replace_tape_segments_on(

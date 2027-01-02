@@ -336,6 +336,11 @@ impl Database {
                 params![collection_id.to_string(), capture_id],
             )?;
         }
+        if !capture.stamp.deleted
+            && let Some(ref segs) = capture.tape_segments
+        {
+            crate::store_speakers::replace_tape_segments_fk_safe_on(conn, &capture_id, segs)?;
+        }
         Ok(())
     }
 
@@ -467,6 +472,9 @@ impl Database {
         capture.tags = self.tags(&capture.id)?;
         capture.links = self.links(&capture.id)?;
         capture.collection_ids = self.collection_ids(&capture.id)?;
+        let segs =
+            crate::store_speakers::list_tape_segments_on(&self.conn, &capture.id.to_string())?;
+        capture.tape_segments = if segs.is_empty() { None } else { Some(segs) };
         Ok(())
     }
 
@@ -993,19 +1001,14 @@ impl Database {
         Self::append_event_on(&self.conn, event)
     }
 
-    fn append_event_on(conn: &Connection, event: &SyncEvent) -> Result<i64, StoreError> {
+    pub(crate) fn append_event_on(conn: &Connection, event: &SyncEvent) -> Result<i64, StoreError> {
         let payload = serde_json::to_string(&event.payload).map_err(|_| StoreError::Encoding)?;
         // Migration 0008 (immutable, shared with desktop) CHECKs
-        // `entity_kind` against the four table kinds, so the
-        // sync-prefs singleton — which has no table — is stored
-        // under `collection` and recognised on read by its fixed
-        // singleton entity id (see `events_after`). The wire format
-        // carries the real `sync_prefs` kind; only this local
-        // storage spelling differs.
-        let stored_kind = match event.entity_kind {
-            EntityKind::SyncPrefs => EntityKind::Collection.as_str(),
-            kind => kind.as_str(),
-        };
+        // `entity_kind` against the four table kinds, so kinds without a
+        // matching 0008 CHECK entry (sync_prefs, speaker_profile) are stored
+        // under `collection` with their canonical prefix/id (see `events_after`).
+        let (stored_kind, stored_entity_id) =
+            crate::sync::encode_log_kind_and_id(event.entity_kind, &event.entity_id);
         conn.execute(
             "INSERT OR IGNORE INTO sync_events
                 (event_id, entity_kind, entity_id, op, hlc, ai_hlc, ai_device, device_id, payload_json, created_at)
@@ -1013,7 +1016,7 @@ impl Database {
             params![
                 event.event_id.to_string(),
                 stored_kind,
-                event.entity_id,
+                stored_entity_id,
                 event.op.as_str(),
                 event.hlc.encode(),
                 event.ai_hlc.map(|hlc| hlc.encode()),
@@ -1233,24 +1236,15 @@ impl Database {
         let mut events = Vec::new();
         for row in rows {
             let c = row?;
-            // Storage spelling for the prefs singleton (see
-            // `append_event_on`): a `collection` row whose entity
-            // id is the fixed prefs singleton id round-trips back
-            // to the real kind.
-            let stored_kind =
-                EntityKind::parse(&c[1]).ok_or(StoreError::Corrupt("sync_events.entity_kind"))?;
-            let entity_kind = if stored_kind == EntityKind::Collection
-                && c[2] == crate::domain::SYNC_PREFS_ENTITY_ID
-            {
-                EntityKind::SyncPrefs
-            } else {
-                stored_kind
-            };
+            // Reverse the 0008 storage spelling (sync_prefs, speaker_profile)
+            // back to the real wire kind and entity id.
+            let (entity_kind, entity_id) = crate::sync::decode_log_kind_and_id(&c[1], &c[2])
+                .ok_or(StoreError::Corrupt("sync_events.entity_kind"))?;
             events.push(SyncEvent {
                 event_id: EntityId::parse(&c[0])
                     .map_err(|_| StoreError::Corrupt("sync_events.event_id"))?,
                 entity_kind,
-                entity_id: c[2].clone(),
+                entity_id,
                 op: Op::parse(&c[3]).ok_or(StoreError::Corrupt("sync_events.op"))?,
                 hlc: Hlc::decode(&c[4]).map_err(|_| StoreError::Corrupt("sync_events.hlc"))?,
                 ai_hlc: (!c[8].is_empty())
@@ -1343,13 +1337,44 @@ impl Database {
                 None => None,
             });
         }
+        if kind == EntityKind::SpeakerProfile {
+            let row = self
+                .conn
+                .query_row(
+                    "SELECT hlc, device_id, deleted FROM speaker_profiles WHERE id = ?1",
+                    params![entity_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            return Ok(row.map(|(hlc, device, deleted)| SyncStamp {
+                hlc: if hlc.is_empty() {
+                    Hlc::ZERO
+                } else {
+                    Hlc::decode(&hlc).unwrap_or(Hlc::ZERO)
+                },
+                device: if device.is_empty() {
+                    DeviceId::legacy()
+                } else {
+                    DeviceId::parse(&device).unwrap_or_else(|_| DeviceId::legacy())
+                },
+                deleted: deleted != 0,
+            }));
+        }
         let (table, column) = match kind {
             EntityKind::Capture => ("captures", "capture_id"),
             EntityKind::Task => ("tasks", "task_id"),
             EntityKind::SpaceEvent => ("events", "event_id"),
             EntityKind::Collection => ("collections", "collection_id"),
-            // Handled above; the singleton has no table row.
-            EntityKind::SyncPrefs => unreachable!("sync prefs handled above"),
+            // Handled above.
+            EntityKind::SyncPrefs | EntityKind::SpeakerProfile => {
+                unreachable!("handled above")
+            }
         };
         let sql = format!("SELECT hlc, origin_device, deleted FROM {table} WHERE {column} = ?1");
         let row = self
@@ -1475,7 +1500,7 @@ impl Database {
         Self::set_meta_on(&self.conn, key, value)
     }
 
-    fn set_meta_on(conn: &Connection, key: &str, value: &str) -> Result<(), StoreError> {
+    pub(crate) fn set_meta_on(conn: &Connection, key: &str, value: &str) -> Result<(), StoreError> {
         conn.execute(
             "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -1643,6 +1668,7 @@ pub(crate) fn row_to_capture(row: &rusqlite::Row<'_>) -> rusqlite::Result<Captur
         audio_asset: row.get(20)?,
         collection_ids: Vec::new(),
         trashed_at: row.get(17)?,
+        tape_segments: None,
         stamp: SyncStamp {
             hlc: hlc
                 .as_deref()

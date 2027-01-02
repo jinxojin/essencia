@@ -27,7 +27,7 @@
 use crate::crypto::VaultKey;
 use crate::domain::{Capture, Collection, SpaceEvent, SyncPrefs, SyncStamp, Task};
 use crate::hlc::{Hlc, HlcClock, MAX_REMOTE_HLC_DRIFT_MS, wall_ms};
-use crate::ids::DeviceId;
+use crate::ids::{DeviceId, EntityId};
 use crate::store::{Database, StoreError};
 use crate::sync::{EntityKind, EventBatch, Op, SyncError, SyncEvent, should_apply};
 
@@ -175,6 +175,7 @@ impl SyncEngine {
             capture.image_caption = existing.image_caption.clone();
             capture.ai_status = existing.ai_status.clone();
             capture.ai_discarded_image = existing.ai_discarded_image;
+            capture.tape_segments = existing.tape_segments.clone();
             capture.ai_stamp = existing.ai_stamp.clone();
         }
         capture.stamp = self.stamp(db, capture.stamp.deleted)?;
@@ -205,6 +206,9 @@ impl SyncEngine {
         stored.image_caption = enrichment.image_caption.clone();
         stored.ai_status = enrichment.ai_status.clone();
         stored.ai_discarded_image = enrichment.ai_discarded_image;
+        if let Some(ref segs) = enrichment.tape_segments {
+            stored.tape_segments = Some(segs.clone());
+        }
         let ai_hlc = self.clock.tick();
         self.persist(db)?;
         stored.ai_stamp = crate::domain::AiStamp {
@@ -342,6 +346,259 @@ impl SyncEngine {
         Ok(event)
     }
 
+    /// Stamps, writes, and logs a speaker profile upsert.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_speaker_profile(
+        &mut self,
+        db: &mut Database,
+        id: EntityId,
+        display_name: &str,
+        is_self: bool,
+        embedding_bytes: &[u8],
+        sample_count: u32,
+        now: &str,
+    ) -> Result<SyncEvent, EngineError> {
+        let trimmed = display_name.trim();
+        let stamp = self.stamp(db, false)?;
+        let profile = crate::domain::SyncedSpeakerProfile {
+            id,
+            display_name: trimmed.to_owned(),
+            is_self,
+            embedding_b64: crate::domain::SyncedSpeakerProfile::encode_embedding_b64(
+                embedding_bytes,
+            ),
+            sample_count: sample_count.max(1),
+            updated_at: now.to_owned(),
+            stamp,
+        };
+        profile.validate(profile.id.as_str(), Op::Upsert)?;
+        let event = SyncEvent::speaker_profile_upsert(&self.vault, &profile)?;
+        db.upsert_speaker_profile_logged(&profile, &event, None)?;
+        Ok(event)
+    }
+
+    /// Renames an active speaker profile and logs the update.
+    pub fn rename_speaker_profile(
+        &mut self,
+        db: &mut Database,
+        id: &EntityId,
+        new_display_name: &str,
+        now: &str,
+    ) -> Result<Option<SyncEvent>, EngineError> {
+        let trimmed = new_display_name.trim();
+        if trimmed.is_empty() {
+            return Err(EngineError::Store(StoreError::InvalidInput(
+                "speaker display name is blank".to_owned(),
+            )));
+        }
+        let Some(existing) = db.speaker_profile_raw(id.as_str())? else {
+            return Ok(None);
+        };
+        if existing.deleted {
+            return Ok(None);
+        }
+        let stamp = self.stamp(db, false)?;
+        let profile = crate::domain::SyncedSpeakerProfile {
+            id: id.clone(),
+            display_name: trimmed.to_owned(),
+            is_self: existing.is_self,
+            embedding_b64: crate::domain::SyncedSpeakerProfile::encode_embedding_b64(
+                &existing.embedding_blob,
+            ),
+            sample_count: existing.sample_count.max(1),
+            updated_at: now.to_owned(),
+            stamp,
+        };
+        profile.validate(profile.id.as_str(), Op::Upsert)?;
+        let event = SyncEvent::speaker_profile_upsert(&self.vault, &profile)?;
+        db.upsert_speaker_profile_logged(&profile, &event, None)?;
+        Ok(Some(event))
+    }
+
+    /// Tombstones an active speaker profile, zeroing voiceprint bytes before
+    /// sealing and storing.
+    pub fn delete_speaker_profile(
+        &mut self,
+        db: &mut Database,
+        id: &EntityId,
+        now: &str,
+    ) -> Result<Option<SyncEvent>, EngineError> {
+        let Some(existing) = db.speaker_profile_raw(id.as_str())? else {
+            return Ok(None);
+        };
+        if existing.deleted {
+            return Ok(None);
+        }
+        let stamp = self.stamp(db, true)?;
+        let profile = crate::domain::SyncedSpeakerProfile {
+            id: id.clone(),
+            display_name: existing.display_name,
+            is_self: false,
+            embedding_b64: String::new(),
+            sample_count: existing.sample_count.max(1),
+            updated_at: now.to_owned(),
+            stamp,
+        };
+        let event = SyncEvent::speaker_profile_upsert(&self.vault, &profile)?;
+        db.upsert_speaker_profile_logged(&profile, &event, None)?;
+        Ok(Some(event))
+    }
+
+    /// Enrolls one 256-dim voice sample into a speaker profile using the same
+    /// L2-normalize + running-average merge math as `Database::remember_speaker_voice`,
+    /// emitting a sealed sync event.
+    pub fn remember_speaker_voice(
+        &mut self,
+        db: &mut Database,
+        existing_profile_id: Option<&EntityId>,
+        display_name: &str,
+        is_self: bool,
+        embedding_bytes: &[u8],
+        now: &str,
+    ) -> Result<(EntityId, SyncEvent), EngineError> {
+        let trimmed = display_name.trim();
+        if trimmed.is_empty() {
+            return Err(EngineError::Store(StoreError::InvalidInput(
+                "speaker display name is blank".to_owned(),
+            )));
+        }
+        let sample = crate::diarization::decode_embedding(embedding_bytes)
+            .map_err(|e| EngineError::Store(StoreError::InvalidInput(e.to_string())))?;
+        let sample = crate::diarization::l2_normalize(&sample).ok_or_else(|| {
+            EngineError::Store(StoreError::InvalidInput("embedding is zero".to_owned()))
+        })?;
+        let id = match existing_profile_id {
+            Some(existing_id) => existing_id.clone(),
+            None => EntityId::new(),
+        };
+        let mut sample_count = 1_u32;
+        let mut merged: Option<Vec<f32>> = None;
+        if let Some(existing_id) = existing_profile_id
+            && let Some(existing) = db.speaker_profile_raw(existing_id.as_str())?
+            && !existing.deleted
+            && let Ok(existing_vec) = crate::diarization::decode_embedding(&existing.embedding_blob)
+        {
+            merged = crate::diarization::merge_embedding_running_avg(
+                &existing_vec,
+                existing.sample_count,
+                &sample,
+            );
+            sample_count = existing.sample_count.saturating_add(1);
+        }
+        let blob = match merged {
+            Some(vec) => crate::diarization::encode_embedding(&vec)
+                .map_err(|e| EngineError::Store(StoreError::InvalidInput(e.to_string())))?,
+            None => crate::diarization::encode_embedding(&sample)
+                .map_err(|e| EngineError::Store(StoreError::InvalidInput(e.to_string())))?,
+        };
+        let event =
+            self.save_speaker_profile(db, id.clone(), trimmed, is_self, &blob, sample_count, now)?;
+        Ok((id, event))
+    }
+
+    /// Atomically replaces a capture's `tape_segments` as an AI-group update
+    /// and seals a `capture_ai_upsert` event. Returns `Ok(None)` if the capture
+    /// is missing or tombstoned.
+    pub fn replace_tape_segments_synced(
+        &mut self,
+        db: &mut Database,
+        capture_id: &EntityId,
+        segments: &[crate::diarization::AttributedSegment],
+    ) -> Result<Option<SyncEvent>, EngineError> {
+        crate::diarization::validate_tape_segments(segments)
+            .map_err(|msg| EngineError::Store(StoreError::InvalidInput(msg.to_owned())))?;
+        let Some(mut enrichment) = db.capture_raw(capture_id)? else {
+            return Ok(None);
+        };
+        if enrichment.stamp.deleted {
+            return Ok(None);
+        }
+        enrichment.tape_segments = Some(segments.to_vec());
+        let event = self.enrich_capture(db, &enrichment)?;
+        Ok(Some(event))
+    }
+
+    /// Renames a speaker cluster on a Tape capture, re-materializes
+    /// `captures.transcript`, rebuilds FTS5, and seals `capture_ai_upsert` in
+    /// one transaction.
+    pub fn rename_tape_speaker(
+        &mut self,
+        db: &mut Database,
+        capture_id: &EntityId,
+        cluster_id: u32,
+        new_label: &str,
+        profile_id: Option<&str>,
+    ) -> Result<(String, Option<SyncEvent>), EngineError> {
+        let trimmed = new_label.trim();
+        if trimmed.is_empty() {
+            return Err(EngineError::Store(StoreError::InvalidInput(
+                "speaker label is blank".to_owned(),
+            )));
+        }
+        let Some(mut enrichment) = db.capture_raw(capture_id)? else {
+            return Ok((String::new(), None));
+        };
+        if enrichment.stamp.deleted {
+            return Ok((String::new(), None));
+        }
+        let mut segments = enrichment.tape_segments.unwrap_or_default();
+        crate::diarization::rename_speaker_in_segments(
+            &mut segments,
+            cluster_id,
+            trimmed,
+            profile_id.map(str::to_owned),
+        );
+        let transcript = crate::diarization::format_attributed_transcript(&segments);
+        enrichment.transcript = Some(transcript.clone());
+        enrichment.tape_segments = Some(segments);
+        let event = self.enrich_capture(db, &enrichment)?;
+        Ok((transcript, Some(event)))
+    }
+
+    /// Merges one speaker cluster into another on a Tape capture,
+    /// re-materializes `captures.transcript`, rebuilds FTS5, and seals
+    /// `capture_ai_upsert` in one transaction.
+    pub fn merge_tape_speakers(
+        &mut self,
+        db: &mut Database,
+        capture_id: &EntityId,
+        source_cluster_id: u32,
+        target_cluster_id: u32,
+    ) -> Result<(String, Option<SyncEvent>), EngineError> {
+        if source_cluster_id == target_cluster_id {
+            return Err(EngineError::Store(StoreError::InvalidInput(
+                "source and target cluster are the same".to_owned(),
+            )));
+        }
+        let Some(mut enrichment) = db.capture_raw(capture_id)? else {
+            return Ok((String::new(), None));
+        };
+        if enrichment.stamp.deleted {
+            return Ok((String::new(), None));
+        }
+        let mut segments = enrichment.tape_segments.unwrap_or_default();
+        if !segments.iter().any(|s| s.cluster_id == source_cluster_id) {
+            return Err(EngineError::Store(StoreError::InvalidInput(
+                "source cluster has no segments on this capture".to_owned(),
+            )));
+        }
+        if !segments.iter().any(|s| s.cluster_id == target_cluster_id) {
+            return Err(EngineError::Store(StoreError::InvalidInput(
+                "target cluster has no segments on this capture".to_owned(),
+            )));
+        }
+        crate::diarization::merge_speaker_clusters(
+            &mut segments,
+            source_cluster_id,
+            target_cluster_id,
+        );
+        let transcript = crate::diarization::format_attributed_transcript(&segments);
+        enrichment.transcript = Some(transcript.clone());
+        enrichment.tape_segments = Some(segments);
+        let event = self.enrich_capture(db, &enrichment)?;
+        Ok((transcript, Some(event)))
+    }
+
     /// Hashes every local voice recording that has an `audio_path`
     /// but no `audio_asset` yet into `blob_dir` and stamps the
     /// capture with the resulting `audio_asset` (mirroring
@@ -441,6 +698,14 @@ impl SyncEngine {
             DecodedRecord::SyncPrefs(mut prefs) => {
                 prefs.stamp = record_stamp;
                 db.upsert_sync_prefs_logged(&prefs, event, meta)?;
+            }
+            DecodedRecord::SpeakerProfile(mut profile) => {
+                profile.stamp = record_stamp;
+                if profile.stamp.deleted {
+                    profile.is_self = false;
+                    profile.embedding_b64.clear();
+                }
+                db.upsert_speaker_profile_logged(&profile, event, meta)?;
             }
         }
         self.clock = next_clock;
@@ -643,6 +908,7 @@ enum DecodedRecord {
     SpaceEvent(SpaceEvent),
     Collection(Collection),
     SyncPrefs(SyncPrefs),
+    SpeakerProfile(crate::domain::SyncedSpeakerProfile),
 }
 
 impl DecodedRecord {
@@ -655,6 +921,7 @@ impl DecodedRecord {
             Self::SpaceEvent(space_event) => space_event.stamp.deleted,
             Self::Collection(collection) => collection.stamp.deleted,
             Self::SyncPrefs(prefs) => prefs.stamp.deleted,
+            Self::SpeakerProfile(profile) => profile.stamp.deleted,
         }
     }
 }
@@ -686,6 +953,11 @@ fn decode_non_capture(event: &SyncEvent, vault: &VaultKey) -> Result<DecodedReco
             let prefs: SyncPrefs = event.open(vault)?;
             validate_stamp_device(&prefs.stamp)?;
             Ok(DecodedRecord::SyncPrefs(prefs))
+        }
+        EntityKind::SpeakerProfile => {
+            let profile: crate::domain::SyncedSpeakerProfile = event.open(vault)?;
+            profile.validate(&event.entity_id, event.op)?;
+            Ok(DecodedRecord::SpeakerProfile(profile))
         }
         // `apply` routes captures to `apply_capture` first; a
         // capture reaching here is an engine bug, reported as a
@@ -803,6 +1075,9 @@ fn validate_capture_payload(event: &SyncEvent, capture: &Capture) -> Result<(), 
             return Err(Invalid("malformed blob hash"));
         }
     }
+    if let Some(ref segs) = capture.tape_segments {
+        crate::diarization::validate_tape_segments(segs).map_err(Invalid)?;
+    }
     Ok(())
 }
 
@@ -851,6 +1126,10 @@ fn merge_capture(
         incoming.stamp = local.stamp.clone();
     }
     if ai_wins {
+        incoming.tape_segments = incoming
+            .tape_segments
+            .clone()
+            .or_else(|| local.tape_segments.clone());
         incoming.ai_stamp = incoming_ai;
     } else {
         incoming.summary = local.summary.clone();
@@ -858,6 +1137,7 @@ fn merge_capture(
         incoming.image_caption = local.image_caption.clone();
         incoming.ai_status = local.ai_status.clone();
         incoming.ai_discarded_image = local.ai_discarded_image;
+        incoming.tape_segments = local.tape_segments.clone();
         incoming.ai_stamp = local.ai_stamp.clone();
     }
     // Local-only locator: never taken from a payload (stripped at seal).

@@ -329,3 +329,139 @@ async fn precancelled_token_aborts_without_advancing_cursor() {
         .unwrap();
     assert_eq!(cursor, 0);
 }
+
+#[tokio::test]
+async fn two_endpoints_sync_speaker_profile_tape_segments_and_audio_blob() {
+    let vault = VaultKey::generate();
+    let device_a = DeviceId::generate();
+    let device_b = DeviceId::generate();
+    let ws_a = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_a.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+    let ws_b = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_b.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+
+    let audio_bytes = b"RIFF-fake-tape-audio-bytes".to_vec();
+    let audio_hash = essencia_core::crypto::content_hash(&audio_bytes);
+
+    let mut vec = vec![0.0_f32; essencia_core::diarization::EMBEDDING_DIM];
+    vec[4] = 1.0;
+    let emb_bytes = essencia_core::diarization::encode_embedding(&vec).unwrap();
+
+    let (profile_id, _) = ws_a
+        .with(|db, engine| {
+            engine
+                .remember_speaker_voice(db, None, "Casey", true, &emb_bytes, "2026-12-30T10:00:00")
+                .unwrap()
+        })
+        .unwrap();
+
+    let mut tape = Capture::voice("Team Sync", "/local/team-sync.wav", SyncStamp::legacy());
+    tape.tags = vec!["tape".to_string()];
+    tape.audio_asset = Some(audio_hash.clone());
+    tape.transcript = Some("Casey: Ship it today.".to_string());
+    tape.tape_segments = Some(vec![essencia_core::diarization::AttributedSegment {
+        seq: 0,
+        start_ms: 0,
+        end_ms: 1_800,
+        cluster_id: 0,
+        speaker_profile_id: Some(profile_id.to_string()),
+        speaker_label: "Casey".to_string(),
+        text: "Ship it today.".to_string(),
+    }]);
+    ws_a.with(|db, engine| engine.save_capture(db, &mut tape).unwrap())
+        .unwrap();
+
+    let dir_a = std::env::temp_dir().join(format!("essencia-iroh-a-{}", EntityId::new()));
+    let dir_b = std::env::temp_dir().join(format!("essencia-iroh-b-{}", EntityId::new()));
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    std::fs::write(dir_a.join(&audio_hash), &audio_bytes).unwrap();
+
+    let lookup = memory_lookup();
+    let endpoint_a = bind_endpoint_with(&lookup).await.unwrap();
+    let endpoint_b = bind_endpoint_with(&lookup).await.unwrap();
+    advertise(&lookup, &endpoint_a);
+    advertise(&lookup, &endpoint_b);
+
+    ws_a.with(|db, _engine| {
+        db.upsert_device(
+            &device_b,
+            "B",
+            &[0u8; 32],
+            Some(&endpoint_b.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
+    .unwrap();
+    ws_b.with(|db, _engine| {
+        db.upsert_device(
+            &device_a,
+            "A",
+            &[0u8; 32],
+            Some(&endpoint_a.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
+    .unwrap();
+
+    let blobs_a = BlobExchange::dynamic(&dir_a);
+    let blobs_b = BlobExchange::dynamic(&dir_b);
+    let peer_b = endpoint_b.id();
+    let control = SessionControl {
+        cancel: None,
+        progress: None,
+    };
+
+    let ((stats_b, received_b), (stats_a, _)) = tokio::join!(
+        async {
+            let incoming = endpoint_b.accept().await.expect("accept");
+            let conn = incoming.accept().expect("accepted").await.expect("conn");
+            essencia_transport::iroh_transport::run_session_with_blobs(conn, &ws_b, blobs_b)
+                .await
+                .unwrap()
+        },
+        async {
+            sync_now_with_blobs_controlled(&endpoint_a, peer_b, &ws_a, blobs_a, control)
+                .await
+                .unwrap()
+        }
+    );
+
+    assert_eq!(stats_a.failed, 0);
+    assert_eq!(stats_b.failed, 0);
+    assert_eq!(stats_b.applied, 2);
+
+    let b_profiles = ws_b
+        .with(|db, _engine| db.list_speaker_profiles().unwrap())
+        .unwrap();
+    assert_eq!(b_profiles.len(), 1);
+    assert_eq!(b_profiles[0].id, profile_id.as_str());
+    assert_eq!(b_profiles[0].display_name, "Casey");
+    assert!(b_profiles[0].is_self);
+
+    let b_tape = ws_b
+        .with(|db, _engine| db.capture(&tape.id).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(b_tape.audio_asset.as_deref(), Some(audio_hash.as_str()));
+    assert_eq!(b_tape.tape_segments, tape.tape_segments);
+    assert!(
+        received_b
+            .iter()
+            .any(|(hash, bytes)| hash == &audio_hash && bytes == &audio_bytes),
+        "peer B should receive audio blob {audio_hash}"
+    );
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}

@@ -7,9 +7,11 @@
 //! must fail, and a dual-stamp conflict matrix with expected merges.
 
 use essencia_core::crypto::VaultKey;
-use essencia_core::domain::{Capture, Collection, SpaceEvent, Task};
+use essencia_core::domain::{
+    Capture, Collection, SpaceEvent, SyncStamp, SyncedSpeakerProfile, Task,
+};
 use essencia_core::pairing::PairingPayload;
-use essencia_core::sync::SyncEvent;
+use essencia_core::sync::{SyncEvent, incoming_wins_self_slot};
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -66,6 +68,9 @@ fn sealed_vectors_open_exactly_and_tampering_fails() {
             "collection" => event
                 .open::<Collection>(&vault)
                 .map(|v| serde_json::to_value(v).unwrap()),
+            "speaker_profile" => event
+                .open::<SyncedSpeakerProfile>(&vault)
+                .map(|v| serde_json::to_value(v).unwrap()),
             other => panic!("unknown entity kind in fixture: {other}"),
         };
 
@@ -81,6 +86,35 @@ fn sealed_vectors_open_exactly_and_tampering_fails() {
                 "{name}: decrypted record mismatch"
             );
         }
+    }
+}
+
+#[test]
+fn speaker_self_race_vectors_tie_break_deterministically() {
+    let fx = fixture();
+    let races = fx["speaker_self_race"]
+        .as_array()
+        .expect("speaker_self_race array");
+    assert!(races.len() >= 4, "fixture keeps speaker_self_race cases");
+    for case in races {
+        let name = case["name"].as_str().unwrap();
+        let first_id = case["first"]["id"].as_str().unwrap();
+        let first_stamp: SyncStamp =
+            serde_json::from_value(case["first"]["stamp"].clone()).unwrap();
+        let second_id = case["second"]["id"].as_str().unwrap();
+        let second_stamp: SyncStamp =
+            serde_json::from_value(case["second"]["stamp"].clone()).unwrap();
+        let expected_winner = case["expected_winner_id"].as_str().unwrap();
+        let actual_winner =
+            if incoming_wins_self_slot(Some((&first_stamp, first_id)), &second_stamp, second_id) {
+                second_id
+            } else {
+                first_id
+            };
+        assert_eq!(
+            actual_winner, expected_winner,
+            "{name}: self-slot winner mismatch"
+        );
     }
 }
 

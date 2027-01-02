@@ -51,17 +51,21 @@ pub mod workspace;
 
 pub use backup::{BackupFiles, BackupSnapshot, WorkspaceBackup};
 pub use crypto::{CryptoError, DeviceIdentity, SealedEnvelope, VaultKey, content_hash};
+pub use diarization::{MAX_TAPE_SEGMENTS, validate_tape_segments};
 pub use domain::{
     AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SYNC_PREFS_ENTITY_ID,
-    SpaceEvent, SyncPrefs, SyncStamp, TAPE_TAG, TAPE_TAG_LEGACY, Task, TaskStatus, is_tape_tag,
-    normalize_tags,
+    SpaceEvent, SyncPrefs, SyncStamp, SyncedSpeakerProfile, TAPE_TAG, TAPE_TAG_LEGACY, Task,
+    TaskStatus, is_tape_tag, normalize_tags,
 };
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{DeviceId, EntityId};
 pub use pairing::{PairingError, PairingPayload};
 #[cfg(feature = "store")]
 pub use store::{Database, PairedDevice, StoreError};
-pub use sync::{EntityKind, EventBatch, Op, SyncError, SyncEvent, should_apply};
+pub use sync::{
+    EntityKind, EventBatch, Op, SPEAKER_PROFILE_LOG_PREFIX, SyncError, SyncEvent,
+    decode_log_kind_and_id, encode_log_kind_and_id, incoming_wins_self_slot, should_apply,
+};
 pub use vault_envelope::{
     RecoveredVault, VaultEnvelopeError, estimate_passphrase_entropy_bits, open_vault_recovery,
     seal_vault_recovery,

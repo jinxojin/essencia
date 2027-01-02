@@ -1433,14 +1433,27 @@ impl CoreHandle {
         now: String,
     ) -> Result<(), CoreError> {
         let mut inner = self.lock()?;
-        inner.db.upsert_speaker_profile(
-            &id,
-            &display_name,
-            is_self,
-            &embedding_bytes,
-            sample_count,
-            &now,
-        )?;
+        if let Ok(entity_id) = EntityId::parse(&id) {
+            let CoreInner { db, engine, .. } = &mut *inner;
+            engine.save_speaker_profile(
+                db,
+                entity_id,
+                &display_name,
+                is_self,
+                &embedding_bytes,
+                sample_count,
+                &now,
+            )?;
+        } else {
+            inner.db.upsert_speaker_profile(
+                &id,
+                &display_name,
+                is_self,
+                &embedding_bytes,
+                sample_count,
+                &now,
+            )?;
+        }
         Ok(())
     }
 
@@ -1452,16 +1465,26 @@ impl CoreHandle {
         now: String,
     ) -> Result<(), CoreError> {
         let mut inner = self.lock()?;
-        inner
-            .db
-            .rename_speaker_profile(&id, &new_display_name, &now)?;
+        if let Ok(entity_id) = EntityId::parse(&id) {
+            let CoreInner { db, engine, .. } = &mut *inner;
+            engine.rename_speaker_profile(db, &entity_id, &new_display_name, &now)?;
+        } else {
+            inner
+                .db
+                .rename_speaker_profile(&id, &new_display_name, &now)?;
+        }
         Ok(())
     }
 
     /// Soft-deletes a speaker profile and zeroes its voiceprint bytes (`X''`).
     pub fn delete_speaker_profile(&self, id: String, now: String) -> Result<(), CoreError> {
         let mut inner = self.lock()?;
-        inner.db.delete_speaker_profile(&id, &now)?;
+        if let Ok(entity_id) = EntityId::parse(&id) {
+            let CoreInner { db, engine, .. } = &mut *inner;
+            engine.delete_speaker_profile(db, &entity_id, &now)?;
+        } else {
+            inner.db.delete_speaker_profile(&id, &now)?;
+        }
         Ok(())
     }
 
@@ -1483,8 +1506,18 @@ impl CoreHandle {
                 text: s.text,
             })
             .collect();
+        let all_profile_ids_canonical = mapped.iter().all(|s| {
+            s.speaker_profile_id
+                .as_deref()
+                .is_none_or(|pid| EntityId::parse(pid).is_ok())
+        });
         let mut inner = self.lock()?;
-        inner.db.replace_tape_segments(&capture_id, &mapped)?;
+        if all_profile_ids_canonical && let Ok(entity_id) = EntityId::parse(&capture_id) {
+            let CoreInner { db, engine, .. } = &mut *inner;
+            engine.replace_tape_segments_synced(db, &entity_id, &mapped)?;
+        } else {
+            inner.db.replace_tape_segments(&capture_id, &mapped)?;
+        }
         Ok(())
     }
 
@@ -1516,7 +1549,28 @@ impl CoreHandle {
         new_label: String,
         profile_id: Option<String>,
     ) -> Result<String, CoreError> {
+        let profile_id_canonical = profile_id
+            .as_deref()
+            .is_none_or(|pid| EntityId::parse(pid).is_ok());
         let mut inner = self.lock()?;
+        if profile_id_canonical && let Ok(entity_id) = EntityId::parse(&capture_id) {
+            let existing_canonical = inner.db.list_tape_segments(&capture_id)?.iter().all(|s| {
+                s.speaker_profile_id
+                    .as_deref()
+                    .is_none_or(|pid| EntityId::parse(pid).is_ok())
+            });
+            if existing_canonical {
+                let CoreInner { db, engine, .. } = &mut *inner;
+                let (transcript, _) = engine.rename_tape_speaker(
+                    db,
+                    &entity_id,
+                    cluster_id,
+                    &new_label,
+                    profile_id.as_deref(),
+                )?;
+                return Ok(transcript);
+            }
+        }
         Ok(inner.db.rename_tape_speaker(
             &capture_id,
             cluster_id,
@@ -1536,6 +1590,23 @@ impl CoreHandle {
         target_cluster_id: u32,
     ) -> Result<String, CoreError> {
         let mut inner = self.lock()?;
+        if let Ok(entity_id) = EntityId::parse(&capture_id) {
+            let existing_canonical = inner.db.list_tape_segments(&capture_id)?.iter().all(|s| {
+                s.speaker_profile_id
+                    .as_deref()
+                    .is_none_or(|pid| EntityId::parse(pid).is_ok())
+            });
+            if existing_canonical {
+                let CoreInner { db, engine, .. } = &mut *inner;
+                let (transcript, _) = engine.merge_tape_speakers(
+                    db,
+                    &entity_id,
+                    source_cluster_id,
+                    target_cluster_id,
+                )?;
+                return Ok(transcript);
+            }
+        }
         Ok(inner
             .db
             .merge_tape_speakers(&capture_id, source_cluster_id, target_cluster_id)?)
@@ -1554,13 +1625,34 @@ impl CoreHandle {
         now: String,
     ) -> Result<String, CoreError> {
         let mut inner = self.lock()?;
-        Ok(inner.db.remember_speaker_voice(
-            existing_profile_id.as_deref(),
-            &display_name,
-            is_self,
-            &embedding_bytes,
-            &now,
-        )?)
+        let trimmed_opt = existing_profile_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let parsed = match trimmed_opt {
+            None => Some(EntityId::new()),
+            Some(raw) => EntityId::parse(raw).ok(),
+        };
+        if let Some(entity_id) = parsed {
+            let CoreInner { db, engine, .. } = &mut *inner;
+            let (id, _) = engine.remember_speaker_voice(
+                db,
+                Some(&entity_id),
+                &display_name,
+                is_self,
+                &embedding_bytes,
+                &now,
+            )?;
+            Ok(id.to_string())
+        } else {
+            Ok(inner.db.remember_speaker_voice(
+                existing_profile_id.as_deref(),
+                &display_name,
+                is_self,
+                &embedding_bytes,
+                &now,
+            )?)
+        }
     }
 
     /// Medoid consensus over enrollment voice samples (ADR-0112 Slice 3):

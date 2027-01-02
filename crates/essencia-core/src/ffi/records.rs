@@ -151,6 +151,7 @@ impl CaptureFfi {
                 .map(EntityId::parse)
                 .collect::<Result<Vec<_>, _>>()?,
             trashed_at: self.trashed_at,
+            tape_segments: None,
             stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
         })
     }

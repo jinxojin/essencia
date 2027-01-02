@@ -1651,3 +1651,110 @@ fn ffi_tape_ask_excerpt_prompt_and_renamed_speaker_search() {
         vec![5_000, 3_723_000]
     );
 }
+
+#[test]
+fn canonical_uuid_speaker_profiles_and_tape_segments_emit_sync_events() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+
+    let mut vec = vec![0.0_f32; crate::diarization::EMBEDDING_DIM];
+    vec[0] = 1.0;
+    let emb = crate::diarization::encode_embedding(&vec).unwrap();
+
+    // Create speaker profile with no existing id -> mints UUIDv7 and emits event.
+    let profile_id = handle
+        .remember_speaker_voice(
+            None,
+            "Jordan".to_string(),
+            true,
+            emb.clone(),
+            "2026-12-30T10:00:00".to_string(),
+        )
+        .unwrap();
+    assert!(EntityId::parse(&profile_id).is_ok());
+
+    // Rename & delete emit sealed SpeakerProfile events.
+    handle
+        .rename_speaker_profile(
+            profile_id.clone(),
+            "Jordan Lee".to_string(),
+            "2026-12-30T10:01:00".to_string(),
+        )
+        .unwrap();
+    handle
+        .delete_speaker_profile(profile_id.clone(), "2026-12-30T10:02:00".to_string())
+        .unwrap();
+
+    // Save a Tape capture and replace/rename its segments.
+    let cap = handle
+        .save_capture(CaptureFfi {
+            id: String::new(),
+            source_id: "local".to_string(),
+            kind: "note".to_string(),
+            title: "Sync Tape".to_string(),
+            summary: String::new(),
+            body: String::new(),
+            created_at: None,
+            audio_path: None,
+            audio_asset: None,
+            audio_duration: None,
+            transcript: None,
+            image_caption: None,
+            image_asset: None,
+            ai_status: "idle".to_string(),
+            ai_discarded_image: false,
+            tags: vec!["tape".to_string()],
+            ai_hlc: String::new(),
+            ai_origin_device: String::new(),
+            links: Vec::new(),
+            collection_ids: Vec::new(),
+            trashed_at: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    handle
+        .replace_tape_segments(
+            cap.id.clone(),
+            vec![TapeSegmentFfi {
+                seq: 0,
+                start_ms: 0,
+                end_ms: 1_500,
+                cluster_id: 0,
+                speaker_profile_id: None,
+                speaker_label: "Speaker 1".to_string(),
+                text: "Hello sync.".to_string(),
+            }],
+        )
+        .unwrap();
+    let renamed = handle
+        .rename_tape_speaker(cap.id.clone(), 0, "Taylor".to_string(), None)
+        .unwrap();
+    assert!(renamed.contains("Taylor: Hello sync."));
+
+    let events = handle
+        .workspace()
+        .with(|db, _| db.all_events().unwrap())
+        .unwrap();
+    let speaker_events: Vec<_> = events
+        .iter()
+        .filter(|e| e.entity_kind == crate::sync::EntityKind::SpeakerProfile)
+        .collect();
+    assert_eq!(speaker_events.len(), 3, "enroll + rename + delete");
+    assert_eq!(speaker_events[2].op, crate::sync::Op::Delete);
+
+    let capture_ai_events: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            e.entity_kind == crate::sync::EntityKind::Capture
+                && e.entity_id == cap.id
+                && e.ai_hlc.is_some_and(|h| h != crate::hlc::Hlc::ZERO)
+        })
+        .collect();
+    assert!(
+        capture_ai_events.len() >= 2,
+        "replace + rename emit AI events"
+    );
+}

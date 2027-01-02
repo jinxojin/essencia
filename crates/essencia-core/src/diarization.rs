@@ -45,6 +45,10 @@ pub const MICRO_CLUSTER_LONG_AUDIO_MIN_MS: u64 = 60_000;
 
 /// Sentinel cluster id assigned to segments that match no diarization turn.
 pub const UNASSIGNED_CLUSTER_ID: u32 = u32::MAX;
+/// Maximum number of attributed segments allowed on one Tape capture.
+pub const MAX_TAPE_SEGMENTS: usize = 10_000;
+/// Maximum length (in Unicode scalar values) of a trimmed speaker label or display name.
+pub const MAX_SPEAKER_LABEL_CHARS: usize = 128;
 
 /// Errors returned by voiceprint encoding/decoding validation.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -103,7 +107,7 @@ pub struct MatchedSpeaker {
 }
 
 /// One speaker-attributed, merged transcript segment stored in `tape_segments`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttributedSegment {
     pub seq: u32,
     pub start_ms: u64,
@@ -112,6 +116,28 @@ pub struct AttributedSegment {
     pub speaker_profile_id: Option<String>,
     pub speaker_label: String,
     pub text: String,
+}
+
+/// Validates attributed segments before persistence or sync ingest.
+pub fn validate_tape_segments(segments: &[AttributedSegment]) -> Result<(), &'static str> {
+    if segments.len() > MAX_TAPE_SEGMENTS {
+        return Err("too many tape segments");
+    }
+    for seg in segments {
+        if seg.start_ms > seg.end_ms {
+            return Err("tape segment start_ms exceeds end_ms");
+        }
+        let label_len = seg.speaker_label.trim().chars().count();
+        if label_len == 0 || label_len > MAX_SPEAKER_LABEL_CHARS {
+            return Err("invalid tape segment speaker label");
+        }
+        if let Some(ref pid) = seg.speaker_profile_id
+            && crate::ids::EntityId::parse(pid).is_err()
+        {
+            return Err("invalid tape segment speaker profile id");
+        }
+    }
+    Ok(())
 }
 
 /// Encodes a 256-dim finite float vector into little-endian bytes (`1024` B).
