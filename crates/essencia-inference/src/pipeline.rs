@@ -324,7 +324,7 @@ pub struct CapturePipelineInput {
 /// or user content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PipelineProgress {
-    /// `transcribe` / `classify` / `map` / `reduce`.
+    /// `transcribe` / `processing` / `classify` / `map` / `reduce`.
     pub stage: &'static str,
     /// Units finished so far.
     pub completed: u64,
@@ -606,7 +606,14 @@ pub fn process_capture_with_hooks(
         reduce_error: None,
         transcribe_error: None,
     });
-    observer.on_progress("transcribe", 0, 1);
+    // Transcribe progress exists only when Whisper actually runs: never
+    // for text-only, image-only, or seeded-transcript runs (the latter
+    // reuses a stored transcript verbatim). Emitting it unconditionally
+    // showed "Transcribing" on captures with no speech work to do.
+    let will_transcribe = seeded_transcript.is_none() && input.audio_path.is_some();
+    if will_transcribe {
+        observer.on_progress("transcribe", 0, 1);
+    }
     // Transcription failure honesty: an empty/failed transcription records
     // a secret-free class label into the telemetry snapshot (never file
     // paths, raw transcripts, or user content) so the Kotlin notice layer
@@ -631,7 +638,9 @@ pub fn process_capture_with_hooks(
             }
         })
     });
-    observer.on_progress("transcribe", 1, 1);
+    if will_transcribe {
+        observer.on_progress("transcribe", 1, 1);
+    }
     let utterance = utterance_text(&input.text, transcript.as_deref());
 
     // Meeting/Tape Mode (ADR-0111 Phase 1, Tape Mode slice 1): a long
@@ -734,7 +743,10 @@ pub fn process_capture_with_hooks(
     }
 
     // Stage 2: Prompt v8b text extraction pass (never attaches the image;
-    // Stage 1 gate context is folded into the text when useful).
+    // Stage 1 gate context is folded into the text when useful). Emit
+    // "processing" first so a voice note flips from "Transcribing" to the
+    // generic label once Whisper finishes.
+    observer.on_progress("processing", 0, 1);
     let (extraction_result, stage2_attempts) = run_text_extraction(
         backend,
         &system_prompt,

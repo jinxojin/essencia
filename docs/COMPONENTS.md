@@ -391,7 +391,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   progress carries the yellow (hairline fill + ADR-0066 orbit while
   `active`). `fixedOrbitPhase` / `fixedProgressPhase` pin both
   animations for goldens. Stage copy is the shared contract
-  (`inspectorProcessingDisplay`, desktop `inspector_processing_display`).
+  (`inspectorProcessingDisplay`, desktop `inspector_processing_display`):
+  stage names match case-insensitively; the generic `processing` tick
+  (emitted after Whisper, before Stage 2) and the single-step stages
+  (`diarize` / `classify` / `reduce`) always hide the counter and stay
+  indeterminate. Stop pins to the trailing edge; the label ellipsizes
+  first while the mono counter keeps its intrinsic width.
 - **Voice memo player (`library/VoiceMemoPlayer.kt`)** — Desktop
   `voice_memo_player` in the inspector, below SUMMARY (ADR-0026).
   Two modes (2026-12-30 Pass 1.4, tightened Pass 1.5): full mode is a

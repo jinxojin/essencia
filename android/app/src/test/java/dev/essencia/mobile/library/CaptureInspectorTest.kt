@@ -70,6 +70,26 @@ class CaptureInspectorTest {
         assertEquals("Transcribing", transcribing.label)
         assertEquals("3 / 12", transcribing.counter)
         assertEquals(0.25f, transcribing.progress)
+        // Generic processing stage (case-insensitive) maps to
+        // "Processing" with no counter and no fraction.
+        for (stage in listOf("processing", "Processing", "PROCESSING")) {
+            assertEquals(
+                "processing stage $stage",
+                InspectorProcessingDisplay("Processing", null, null),
+                inspectorProcessingDisplay(
+                    processing = true, queued = false,
+                    stage = ProcessingStage("c1", stage, 0, 1),
+                ),
+            )
+            assertEquals(
+                "processing stage $stage stays indeterminate",
+                InspectorProcessingDisplay("Processing", null, null),
+                inspectorProcessingDisplay(
+                    processing = true, queued = false,
+                    stage = ProcessingStage("c1", stage, 3, 9),
+                ),
+            )
+        }
         // Single-step stages never render "1 / 1" — diarize, classify,
         // and reduce hide the counter and go indeterminate even when a
         // total is present.

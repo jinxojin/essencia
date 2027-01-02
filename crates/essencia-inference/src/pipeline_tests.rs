@@ -206,6 +206,75 @@ fn successful_extraction_applies_post_processing_and_tasks() {
 }
 
 #[test]
+fn text_only_run_never_emits_transcribe_and_emits_processing() {
+    let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(
+        &input("Email the studio tomorrow"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert!(
+        !observer
+            .progress
+            .iter()
+            .any(|(stage, _, _)| *stage == "transcribe"),
+        "text-only run must never emit transcribe: {:?}",
+        observer.progress
+    );
+    assert!(
+        observer.progress.contains(&("processing", 0, 1)),
+        "text-only run must emit processing before Stage 2: {:?}",
+        observer.progress
+    );
+}
+
+#[test]
+fn seeded_transcript_skips_transcribe_progress_and_emits_processing() {
+    let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+    let mut inp = input("Stored voice note");
+    inp.audio_path = Some("/tmp/voice.wav".into());
+    inp.existing_transcript = Some("stored transcript from a previous run".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert!(
+        !backend.events.iter().any(|event| event == "transcribe"),
+        "seeded transcript must not call Whisper"
+    );
+    assert!(
+        !observer
+            .progress
+            .iter()
+            .any(|(stage, _, _)| *stage == "transcribe"),
+        "seeded run must never emit transcribe: {:?}",
+        observer.progress
+    );
+    assert!(observer.progress.contains(&("processing", 0, 1)));
+}
+
+#[test]
+fn voice_run_emits_transcribe_then_processing() {
+    let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+    backend.transcript = Some("Email the studio tomorrow".to_owned());
+    let mut inp = input("");
+    inp.audio_path = Some("/tmp/voice.wav".into());
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert_eq!(
+        observer.progress,
+        vec![
+            ("transcribe", 0, 1),
+            ("transcribe", 1, 1),
+            ("processing", 0, 1),
+        ]
+    );
+}
+
+#[test]
 fn post_processing_normalizes_tags_period_and_due_fillers() {
     // Tags: spaces -> hyphen, drop time/date/generic, dedupe, cap 4.
     let tags = vec![

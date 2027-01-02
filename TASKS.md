@@ -749,3 +749,24 @@ and For You first compositions and/or pre-warm the tab screens (compose
 them off the interaction path) so C4 measures steady-state interaction
 jank instead of one-time composition cost. Evidence:
 `docs/DEVICE_VERIFICATION.md` Results log, 2027-01-01 (`8bef0e2` row).
+
+### v0.8.1 — Pre-existing observations from the telemetry device pass (2027-01-02)
+
+- **Diarized non-speech speaker-label gate:** when Whisper returns a
+  bracket-only marker (`[Music]` / `[Coughing]` / `[BLANK_AUDIO]`) on a
+  tape with speaker diarization enabled, speaker labeling runs before the
+  bracket-only no-speech gate and `format_attributed_transcript`
+  (`essencia-core/src/diarization.rs`) prefixes each line with
+  `[MM:SS] Speaker N:`. That non-bracket text defeats
+  `is_non_speech_transcript` / `is_bracket_only_non_speech`, so a
+  non-speech tape still pays for speaker labels and map-reduce. Gate the
+  raw transcript before speaker labeling (or ignore timestamp + speaker
+  prefixes in the gate) so non-speech tapes skip both. Desktop parity
+  (`src/services/ai.rs` + diarization branch) shares the fix.
+- **Android Share-sheet in-memory Library refresh + auto-process:** a
+  shared-text note saved through `ACTION_SEND` reached SQLite
+  (`ai_status=idle`) but did not appear in the in-memory Library list
+  until an app restart, and its auto-process run never started (queue
+  empty, `AutoProcessQueue.isEnabled` default true). Investigate the
+  shared-text effect's `refreshNotes()` / `maybeAutoProcess()` path in
+  `CaptureProcessor.kt`.

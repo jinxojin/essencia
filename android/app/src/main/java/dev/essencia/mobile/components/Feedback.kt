@@ -409,11 +409,12 @@ fun EssenciaProcessingCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             ) {
-                // Left group (truncation law): the stage verb yields
-                // first (weight, fill = false, ellipsis); the mono
-                // counter and Stop keep their intrinsic width.
+                // Left group fills the row so Stop pins to the trailing
+                // edge (truncation law: the stage verb yields first —
+                // inner weight, fill = false, ellipsis — while the mono
+                // counter keeps its intrinsic width next to it).
                 Row(
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 ) {

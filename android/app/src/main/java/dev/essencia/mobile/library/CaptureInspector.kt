@@ -232,20 +232,24 @@ internal fun inspectorProcessingDisplay(
     }
     val current = stage
         ?: return InspectorProcessingDisplay("Processing", null, null)
-    val label = when (current.stage) {
+    val normalized = current.stage.lowercase()
+    val label = when (normalized) {
         "transcribe" -> "Transcribing"
+        "processing" -> "Processing"
         "diarize" -> "Identifying speakers"
         "classify" -> "Classifying"
         "map" -> "Summarizing"
         "reduce" -> "Finalizing summary"
         else -> current.stage.replaceFirstChar { it.uppercase() }
     }
-    // Single-step stages (diarize, classify, reduce) never carry a
-    // counter; every other stage shows the real fraction only when the
-    // total is known (total > 1) — never a fabricated "1 / 1".
-    val singleStep = current.stage == "diarize" ||
-        current.stage == "classify" ||
-        current.stage == "reduce"
+    // Single-step stages (processing, diarize, classify, reduce)
+    // never carry a counter; every other stage shows the real
+    // fraction only when the total is known (total > 1) — never a
+    // fabricated "1 / 1".
+    val singleStep = normalized == "processing" ||
+        normalized == "diarize" ||
+        normalized == "classify" ||
+        normalized == "reduce"
     return if (!singleStep && current.total > 1) {
         val completed = current.completed.coerceIn(0L, current.total)
         InspectorProcessingDisplay(

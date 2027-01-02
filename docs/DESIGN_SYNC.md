@@ -128,6 +128,15 @@ read there, never restate from memory).
 
 ## Log
 
+- **2027-01-02**: Telemetry strip polish on both shells (no wire,
+  schema, prompt, or dependency change): mobile emits `transcribe`
+  progress only when Whisper actually runs and both shells emit a
+  generic `processing` tick before Stage 2 (case-insensitive mapping to
+  `Processing`, no counter/progress); mobile's Stage verb row fills so
+  the monochrome Stop pins trailing (inner label ellipsizes first); the
+  desktop indeterminate 28% segment now rides the continuous
+  `surface_raised` track. Goldens re-recorded; desktop COMPONENTS doc
+  synced.
 - **2027-01-01**: Inspector processing telemetry strip card converged
   across both shells (mobile `EssenciaProcessingCard`, desktop
   `processing_telemetry_card`): one shared stage table
