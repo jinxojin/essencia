@@ -459,6 +459,7 @@ class DebugCaptureService : Service() {
                     tapeKindDefault = selection.engineConfig.tapeKindDefault.storageKey,
                 ),
                 precomputedTranscript = null,
+                ignoreExistingTranscript = false,
             )
             val started = System.nanoTime()
             val outcome = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {

@@ -101,23 +101,29 @@ class UpdateCheckerTest {
 
     // -- release JSON parsing --------------------------------------
 
-    private val sampleReleaseJson = """
+    private fun sampleReleaseJson(
+        tag: String = "android-debug-2026-12-12-r9",
+        publishedAt: String = "2026-12-12T21:48:02Z",
+        prerelease: Boolean = false,
+        draft: Boolean = false,
+    ): String = """
         {
-          "tag_name": "android-debug-2026-12-12-r9",
+          "tag_name": "$tag",
           "name": "Essencia Android 0.1.0 (arm64, unsigned release)",
-          "prerelease": true,
-          "published_at": "2026-12-12T21:48:02Z",
+          "draft": $draft,
+          "prerelease": $prerelease,
+          "published_at": "$publishedAt",
           "assets": [
             {
               "name": "essencia-0.1.0-arm64.apk",
               "size": 30117179,
               "digest": "sha256:AAAABBBBCCCCDDDDEEEEFFFF0000111122223333444455556666777788889999",
-              "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/android-debug-2026-12-12-r9/essencia-0.1.0-arm64.apk"
+              "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/$tag/essencia-0.1.0-arm64.apk"
             },
             {
               "name": "essencia-0.1.0-arm64.apk.sha256",
               "size": 90,
-              "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/android-debug-2026-12-12-r9/essencia-0.1.0-arm64.apk.sha256"
+              "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/$tag/essencia-0.1.0-arm64.apk.sha256"
             }
           ]
         }
@@ -125,7 +131,7 @@ class UpdateCheckerTest {
 
     @Test
     fun parsesReleaseFromListShape() {
-        val info = parseNewestRelease("[$sampleReleaseJson]")!!
+        val info = parseNewestRelease("[${sampleReleaseJson()}]")!!
         assertEquals("android-debug-2026-12-12-r9", info.tagName)
         assertEquals(1_797_112_082_000L, info.publishedAtEpochMs)
         assertEquals(2, info.assets.size)
@@ -156,14 +162,14 @@ class UpdateCheckerTest {
         // Field-reported 2026-12-14: GitHub's list order was not
         // chronological (newest came back last), so positioning
         // made the updater miss real updates. Max published_at wins.
-        val older = sampleReleaseJson.replace(
-            "\"published_at\": \"2026-12-12T21:48:02Z\"",
-            "\"published_at\": \"2026-12-14T10:20:25Z\"",
-        ).replace("android-debug-2026-12-12-r9", "older-cut")
-        val newest = sampleReleaseJson.replace(
-            "\"published_at\": \"2026-12-12T21:48:02Z\"",
-            "\"published_at\": \"2026-12-14T11:01:08Z\"",
-        ).replace("android-debug-2026-12-12-r9", "spacing-rhythm")
+        val older = sampleReleaseJson(
+            tag = "older-cut",
+            publishedAt = "2026-12-14T10:20:25Z",
+        )
+        val newest = sampleReleaseJson(
+            tag = "spacing-rhythm",
+            publishedAt = "2026-12-14T11:01:08Z",
+        )
         val listJson = "[$older, $newest]"
         assertEquals("spacing-rhythm", parseNewestRelease(listJson)?.tagName)
         // And reversed order still picks the same release.
@@ -198,7 +204,7 @@ class UpdateCheckerTest {
               ]
             }
         """.trimIndent()
-        val withApk = sampleReleaseJson.replace("android-debug-2026-12-12-r9", "apk-cut")
+        val withApk = sampleReleaseJson(tag = "apk-cut")
         assertEquals("apk-cut", parseNewestRelease("[$withApk, $notesOnly]")?.tagName)
         assertEquals("apk-cut", parseNewestRelease("[$notesOnly, $withApk]")?.tagName)
         assertNull(parseNewestRelease("[$notesOnly]"))
@@ -370,14 +376,32 @@ class UpdateCheckerTest {
 
     @Test
     fun draftReleaseIsSkippedEvenWhenNewest() {
-        val draft = sampleReleaseJson
-            .replace("\"prerelease\": true,", "\"prerelease\": true, \"draft\": true,")
-            .replace("android-debug-2026-12-12-r9", "draft-cut")
-            .replace("2026-12-12T21:48:02Z", "2026-12-20T00:00:00Z")
-        val real = sampleReleaseJson.replace("android-debug-2026-12-12-r9", "real-cut")
+        val draft = sampleReleaseJson(
+            tag = "draft-cut",
+            publishedAt = "2026-12-20T00:00:00Z",
+            draft = true,
+        )
+        val real = sampleReleaseJson(tag = "real-cut")
         // The draft is newest by publication time but must never win.
         assertEquals("real-cut", parseNewestRelease("[$draft, $real]")?.tagName)
         assertNull(parseNewestRelease("[$draft]"))
+    }
+
+    @Test
+    fun prereleaseIsSkippedWhileStableReleaseIsAccepted() {
+        val prerelease = sampleReleaseJson(
+            tag = "v1.0.0-rc1",
+            publishedAt = "2026-12-20T00:00:00Z",
+            prerelease = true,
+        )
+        val stable = sampleReleaseJson(
+            tag = "v0.9.0",
+            publishedAt = "2026-12-12T21:48:02Z",
+            prerelease = false,
+        )
+        // The prerelease is newest by publication time but must never win.
+        assertEquals("v0.9.0", parseNewestRelease("[$prerelease, $stable]")?.tagName)
+        assertNull(parseNewestRelease("[$prerelease]"))
     }
 
     @Test

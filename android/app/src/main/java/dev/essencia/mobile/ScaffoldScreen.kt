@@ -61,6 +61,7 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.home.DiscardedImageStore
 import dev.essencia.mobile.home.ForYouScreen
+import dev.essencia.mobile.home.ProcessEngineAvailability
 import dev.essencia.mobile.home.rememberCaptureProcessor
 import dev.essencia.mobile.library.CaptureInspectorSheet
 import dev.essencia.mobile.library.LibraryScreen
@@ -1233,10 +1234,31 @@ internal fun EssenciaScaffoldScreen(
                 }
                 .distinctUntilChanged()
         }.collectAsState(initial = null)
+        val engineAvailabilityKey by remember(modelsController) {
+            modelsController.state
+                .map { state ->
+                    listOf(
+                        state.activeTextModelReady,
+                        state.activeTextModelKey,
+                        state.litertBuiltinInstalled,
+                        state.litertImports.map { it.fileName },
+                        state.customEndpoint,
+                        state.customEndpointHasApiKey,
+                    )
+                }
+                .distinctUntilChanged()
+        }.collectAsState(initial = null)
+        var engineAvailability by remember { mutableStateOf(ProcessEngineAvailability()) }
+        LaunchedEffect(inspectorId, engineAvailabilityKey, processor) {
+            if (inspectorId != null) {
+                engineAvailability = processor.probeEngineAvailability()
+            }
+        }
         if (inspectorNote != null) {
             CaptureInspectorSheet(
                 note = inspectorNote,
                 speakerModelsKey = speakerModelsKey,
+                engineAvailability = engineAvailability,
                 processing = processor.processingNoteId == inspectorNote.id,
                 // Queue membership (2026-12-27): a capture waiting in the
                 // auto-process queue is a Stop target too, before any
@@ -1272,7 +1294,20 @@ internal fun EssenciaScaffoldScreen(
                     inspectorNote.audioAsset,
                     File(context.filesDir, "blobs"),
                 ),
-                onProcess = { processor.processNote(inspectorNote) },
+                onProcess = {
+                    processor.processNote(inspectorNote) {
+                        scope.launch {
+                            inspectorState.refreshOpenInspector(inspectorNote.id)
+                        }
+                    }
+                },
+                onProcessWithOverride = { override ->
+                    processor.processNote(inspectorNote, override) {
+                        scope.launch {
+                            inspectorState.refreshOpenInspector(inspectorNote.id)
+                        }
+                    }
+                },
                 onTrash = {
                     // Trash with one-tap undo (2026-12-23 Bucket 2):
                     // the pill floats above the dock for 5 s; Undo

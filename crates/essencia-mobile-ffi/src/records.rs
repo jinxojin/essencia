@@ -104,6 +104,9 @@ pub struct ProcessCaptureRequestFfi {
     /// speaker-attributed `[MM:SS] Label: text` from Slice 2 diarization).
     /// When non-blank, skips Whisper transcription inside the pipeline.
     pub precomputed_transcript: Option<String>,
+    /// When true and `precomputed_transcript` is absent/blank, ignore any
+    /// stored `capture.transcript` so the pipeline re-transcribes from audio.
+    pub ignore_existing_transcript: bool,
 }
 
 /// Outcome of one on-device processing run (ADR-0008).

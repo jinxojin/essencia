@@ -431,19 +431,16 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   tampered/wrong-vault stale event cannot poison its
   `event_id`. No wire-format/AAD/migration change
   (`docs/SYNC_PROTOCOL.md` §4–§5).
-- [ ] Desktop mirror of the sync header damage closure: apply
-  the identical 24 h remote-HLC drift bound and stale-event
-  payload validation in desktop ingress, then close the HLC
-  open-gap row in `docs/DESIGN_SYNC.md`. Until then a peer more
-  than 24 h fast is rejected by mobile but may still be
-  observed by desktop.
-- [ ] Desktop backup hardening mirror (mobile landed 2026-12-31,
-  schema unchanged): write `backup.json` last as the export commit
-  marker, cap import reads (`backup.json` 64 MiB, per-media blob
-  256 MiB), and hash-verify/replace corrupt existing blobs on
-  import instead of trusting existence. Core already rejects
-  unsupported backup versions for both shells. See
-  `docs/DESIGN_SYNC.md` backup row.
+- [x] Desktop mirror of the sync header damage closure ✅ verified
+  2027-01-01 against Desktop `46a14eb` / `f2f3d97` (see
+  `docs/DESIGN_SYNC.md` HLC row): shared-core 24 h
+  `MAX_REMOTE_HLC_DRIFT_MS` drift bound and pre-tx non-capture payload
+  validation enforced receiver-side.
+- [x] Desktop backup hardening mirror (mobile landed 2026-12-31,
+  schema unchanged) ✅ verified 2027-01-01 against Desktop `46a14eb` /
+  `f2f3d97` (see `docs/DESIGN_SYNC.md` backup row): `backup.json`
+  written last atomically as commit marker, 64 MiB / 256 MiB import
+  caps, and corrupt-blob hash-check + replacement.
 - [ ] Domain mapping decisions remaining: capture relations
   (sync-vs-derive), extracted links and MCP-sourced rows in sync scope
   (desktop ADR). Trash↔tombstone is settled (Phase B2/D8).
@@ -519,30 +516,20 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   (A059, Android 17) at `c0ffd62`: llama.cpp 7/7 (`runs/20261221-152931`)
   + LiteRT-LM 6/6 (`runs/20261221-153721`) + Local API v2 re-verification
   9/9 + UI smoke, 0 app FATAL/ANR/token leaks — `docs/DEVICE_VERIFICATION.md`.
-- [ ] Desktop mirror of the 2026-12-31 mobile settings cleanup (speaker
-  models picker + Tape page parity): mobile `SpeakerModelPickerSheet`
-  is pure selection now (delete/confirmation + inline download chrome
-  retired; Built-in tap selects and downloads; deletion lives only in
-  Manage model files, which show missing custom slots with a `· missing`
-  meta), and the Tape page keeps one `Local Models` jump (Speaker
-  separation) while `Your voice` owns the self profile and `Saved
-  voices` excludes it. Desktop `settings/tape.rs` still carries the
-  no-models `Install speaker models in Local Models.` copy (observed
-  2026-12-31; its checkout had in-flight `local_ai.rs` merge conflicts,
-  so its picker state is unverified). Mirror through the
-  `docs/PRINCIPLES.md` coordination protocol; see the 2026-12-31 entry
-  in `docs/DESIGN_SYNC.md`.
+- [x] Desktop mirror of the 2026-12-31 mobile settings cleanup (speaker
+  models picker + Tape page parity) ✅ closed 2027-01-02: Desktop
+  `settings/tape.rs` already keeps the single `Local Models` jump, quiet
+  no-models captions in `Your voice`, and non-self `Saved voices`
+  (`sample.error` tint fixed to `tokens.error`). Desktop
+  `settings/local_models.rs` adds `speaker_custom_summary`, groups
+  `Installed` / `Available to download`, gates busy downloads, and keeps
+  Delete/Remove strictly in Manage model files. See `docs/DESIGN_SYNC.md`.
 
-- [ ] Desktop migration-runner parity (mobile hardened 2026-12-31,
-  stabilisation audit T1/S1): mobile `essencia-core` store now runs
-  each migration + `user_version` stamp in one transaction, sets
-  `busy_timeout` 5000 ms, rejects a schema version newer than the
-  newest known migration, and repairs the legacy v5-sync column set
-  per-column in one transaction. Schema bytes unchanged. Desktop
-  action: verify the SQLx runner gives the same guarantees
-  (atomicity is the SQLx default; `busy_timeout` and the
-  newer-schema downgrade guard are unverified) and mirror what is
-  missing. Register: `docs/DESIGN_SYNC.md` (schema/migrations row).
+- [x] Desktop migration-runner parity (mobile hardened 2026-12-31,
+  stabilisation audit T1/S1) ✅ verified 2027-01-01 against Desktop
+  `46a14eb` / `f2f3d97` (`docs/DESIGN_SYNC.md` schema/migrations row):
+  Desktop sets `busy_timeout` 5000 ms beside WAL/`foreign_keys` and
+  refuses newer schemas via `DbError::UnsupportedSchemaVersion`.
 
 ## Release — v1.0 blockers
 
@@ -744,29 +731,29 @@ runs on `Dispatchers.IO` — so this is debug-Compose first-composition
 cost on the ~60-item vault (7–11 frames per switch), not an I/O
 regression, and no tuning was applied (per the release-gate handout).
 
-**v0.8.1 scope:** add a Compose Baseline Profile covering the Settings
-and For You first compositions and/or pre-warm the tab screens (compose
-them off the interaction path) so C4 measures steady-state interaction
-jank instead of one-time composition cost. Evidence:
-`docs/DEVICE_VERIFICATION.md` Results log, 2027-01-01 (`8bef0e2` row).
+**v0.8.1 update (2027-01-02):** first-composition work cut without new
+deps or visual changes: `SettingsScreen.kt` scopes Capture/LocalAi Binder
+IPC and prefs off the root page, moves `isEssentialKeyServiceEnabled` to
+`Dispatchers.IO`, deduplicates `measureDeviceStorage`, and memoizes root
+values; `ForYouData.kt` / `ForYouScreen.kt` hoist `ISO_OFFSET_REGEX`,
+replace 9 passes with single-pass `computeForYouPartitions`, pass
+precomputed `isOverdue`/`dueLabel` into `DueTaskRow`, and defer
+unchecked row safety effects. Re-measure Gate B C4 when Phone 3a is
+connected. Evidence: `docs/DEVICE_VERIFICATION.md` Results log,
+2027-01-01 (`8bef0e2` row).
 
 ### v0.8.1 — Pre-existing observations from the telemetry device pass (2027-01-02)
 
-- **Diarized non-speech speaker-label gate:** when Whisper returns a
-  bracket-only marker (`[Music]` / `[Coughing]` / `[BLANK_AUDIO]`) on a
-  tape with speaker diarization enabled, speaker labeling runs before the
-  bracket-only no-speech gate and `format_attributed_transcript`
-  (`essencia-core/src/diarization.rs`) prefixes each line with
-  `[MM:SS] Speaker N:`. That non-bracket text defeats
-  `is_non_speech_transcript` / `is_bracket_only_non_speech`, so a
-  non-speech tape still pays for speaker labels and map-reduce. Gate the
-  raw transcript before speaker labeling (or ignore timestamp + speaker
-  prefixes in the gate) so non-speech tapes skip both. Desktop parity
-  (`src/services/ai.rs` + diarization branch) shares the fix.
-- **Android Share-sheet in-memory Library refresh + auto-process:** a
-  shared-text note saved through `ACTION_SEND` reached SQLite
-  (`ai_status=idle`) but did not appear in the in-memory Library list
-  until an app restart, and its auto-process run never started (queue
-  empty, `AutoProcessQueue.isEnabled` default true). Investigate the
-  shared-text effect's `refreshNotes()` / `maybeAutoProcess()` path in
-  `CaptureProcessor.kt`.
+- [x] **Diarized non-speech speaker-label gate:** ✅ fixed 2027-01-02 on
+  both Mobile (`CaptureProcessor.kt` + `pipeline.rs`) and Desktop
+  (`src/services/ai.rs`). Both shells short-circuit bracket-only Whisper
+  segments before `sherpa-onnx` diarization and strip leading
+  `[MM:SS]`/`[H:MM:SS]` + `<SpeakerLabel>:` prefixes only when a
+  timestamp bracket leads the line (`"Note: [draft]"` stays speech).
+- [x] **Android Share-sheet in-memory Library refresh + auto-process:**
+  ✅ fixed 2027-01-02 in `CaptureProcessor.kt` (`dispatchPendingSharedText`
+  / `dispatchPendingSharedBatch`): consumes pending share state
+  synchronously before launching save → `refreshNotes()` → `AutoSync` →
+  `maybeAutoProcess()` on the processor scope so recomposition cannot
+  cancel the pipeline mid-flight. Regression-tested in
+  `CaptureProcessorTest.kt`.

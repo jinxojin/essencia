@@ -803,6 +803,7 @@ impl TransportHandle {
             blob_dir,
             engine_config,
             precomputed_transcript,
+            ignore_existing_transcript,
             ..
         } = request;
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
@@ -856,8 +857,16 @@ impl TransportHandle {
             // speaker diarization): a precomputed or stored transcript rides
             // straight into the pipeline and skips the speech backend.
             existing_transcript: precomputed_transcript
+                .as_deref()
                 .filter(|t| !t.trim().is_empty())
-                .or_else(|| capture.transcript.clone()),
+                .map(str::to_owned)
+                .or_else(|| {
+                    if ignore_existing_transcript {
+                        None
+                    } else {
+                        capture.transcript.clone()
+                    }
+                }),
             tape_kind_override: essencia_inference::parse_tape_kind_preference(
                 &engine_config.tape_kind_default,
             ),
@@ -944,6 +953,12 @@ impl TransportHandle {
                 enrichment.ai_status = out.ai_status.clone();
                 enrichment.ai_discarded_image = discard_image;
                 engine.enrich_capture(db, &enrichment)?;
+                if is_meeting
+                    && (out.transcript.is_none()
+                        || (ignore_existing_transcript && precomputed_transcript.is_none()))
+                {
+                    db.replace_tape_segments(&entity.to_string(), &[])?;
+                }
 
                 let mut seen_titles: std::collections::HashSet<String> = db
                     .tasks_for_capture(&entity.to_string())?

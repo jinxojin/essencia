@@ -1,9 +1,13 @@
 package dev.essencia.mobile.home
 
+import androidx.compose.runtime.mutableStateOf
 import dev.essencia.mobile.capture.AutoProcessQueue
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.TapeKindPreference
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -15,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.TimedSegmentFfi
 
 /** JVM tests for [drainQueueNext]/[drainQueueNextAsync] crash-loop and
  *  queue-draining semantics, plus the non-overlapping drain guard. */
@@ -721,5 +726,231 @@ class CaptureProcessorTest {
         // engineFallbackNotice == null clears any stale engine notice.
         assertNull(resolved.notice)
         assertNull(resolved.engineFallbackNotice)
+    }
+
+    // -- share-sheet coroutine ownership (Workstream 2B) ----------------
+
+    @Test
+    fun dispatchPendingSharedTextClearsStateAndSurvivesEffectCancellation() = runBlocking {
+        val pendingState = mutableStateOf<String?>("hello shared note")
+        val saveStarted = CompletableDeferred<Unit>()
+        val allowFinish = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val ownerJob = launch {
+            val ownerScope = this
+            val effectJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                dispatchPendingSharedText(
+                    scope = ownerScope,
+                    pendingState = pendingState,
+                ) { text ->
+                    events += "save:$text"
+                    saveStarted.complete(Unit)
+                    allowFinish.await()
+                    events += "refreshNotes"
+                    events += "maybeAutoProcess"
+                }
+                // Keep the effect alive so cancelling it models Compose
+                // tearing down LaunchedEffect on the state clear.
+                CompletableDeferred<Unit>().await()
+            }
+            // State is cleared synchronously before the launched effect can cancel.
+            assertNull(pendingState.value)
+            effectJob.cancel()
+            effectJob.join()
+            saveStarted.await()
+            allowFinish.complete(Unit)
+        }
+        ownerJob.join()
+        assertEquals(
+            listOf("save:hello shared note", "refreshNotes", "maybeAutoProcess"),
+            events,
+        )
+    }
+
+    @Test
+    fun dispatchPendingSharedBatchClearsStateAndSurvivesEffectCancellation() = runBlocking {
+        val pendingState = mutableStateOf(listOf("uri://one", "uri://two"))
+        val batchStarted = CompletableDeferred<Unit>()
+        val allowFinish = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val ownerJob = launch {
+            val ownerScope = this
+            val effectJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                dispatchPendingSharedBatch(
+                    scope = ownerScope,
+                    pendingState = pendingState,
+                ) { items ->
+                    events += "saveBatch:${items.joinToString(",")}"
+                    batchStarted.complete(Unit)
+                    allowFinish.await()
+                    events += "refreshNotes"
+                    events += "maybeAutoProcess"
+                }
+                CompletableDeferred<Unit>().await()
+            }
+            assertTrue(pendingState.value.isEmpty())
+            effectJob.cancel()
+            effectJob.join()
+            batchStarted.await()
+            allowFinish.complete(Unit)
+        }
+        ownerJob.join()
+        assertEquals(
+            listOf("saveBatch:uri://one,uri://two", "refreshNotes", "maybeAutoProcess"),
+            events,
+        )
+    }
+
+    @Test
+    fun dispatchPendingSharedNoOpsWhenEmpty() = runBlocking {
+        val textState = mutableStateOf<String?>(null)
+        val batchState = mutableStateOf<List<String>>(emptyList())
+        var calls = 0
+        dispatchPendingSharedText(this, textState) { calls++ }
+        dispatchPendingSharedBatch(this, batchState) { calls++ }
+        assertEquals(0, calls)
+    }
+
+    // -- process overrides & pre-diarization helpers --------------------
+
+    @Test
+    fun processOverrideHelpersResolveEngineAndTapeKind() {
+        assertTrue(ProcessOverride().isDefault)
+        assertFalse(ProcessOverride(retranscribeAudio = true).isDefault)
+        assertEquals(
+            InferenceEngine.LLAMA_STABLE,
+            resolveEffectiveEngine(InferenceEngine.LLAMA_STABLE, null),
+        )
+        assertEquals(
+            InferenceEngine.CUSTOM_ENDPOINT,
+            resolveEffectiveEngine(
+                InferenceEngine.LLAMA_STABLE,
+                ProcessOverride(engine = InferenceEngine.CUSTOM_ENDPOINT),
+            ),
+        )
+        assertEquals(
+            TapeKindPreference.Auto,
+            resolveEffectiveTapeKind(TapeKindPreference.Auto, null),
+        )
+        assertEquals(
+            TapeKindPreference.Interview,
+            resolveEffectiveTapeKind(
+                TapeKindPreference.Auto,
+                ProcessOverride(tapeKindOverride = TapeKindPreference.Interview),
+            ),
+        )
+    }
+
+    @Test
+    fun shouldRunTapeDiarizationRespectsRetranscribeFlagAndGuards() {
+        assertFalse(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = true,
+                existingTranscript = "[00:00] Speaker 1: Existing text.",
+                retranscribeAudio = false,
+                diarizationEnabled = true,
+                hasSpeakerModels = true,
+                hasSpeechModel = true,
+            ),
+        )
+        assertTrue(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = true,
+                existingTranscript = "[00:00] Speaker 1: Existing text.",
+                retranscribeAudio = true,
+                diarizationEnabled = true,
+                hasSpeakerModels = true,
+                hasSpeechModel = true,
+            ),
+        )
+        assertTrue(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = true,
+                existingTranscript = "   ",
+                retranscribeAudio = false,
+                diarizationEnabled = true,
+                hasSpeakerModels = true,
+                hasSpeechModel = true,
+            ),
+        )
+        assertFalse(
+            shouldRunTapeDiarization(
+                isTape = false,
+                hasAudio = true,
+                existingTranscript = null,
+                retranscribeAudio = true,
+                diarizationEnabled = true,
+                hasSpeakerModels = true,
+                hasSpeechModel = true,
+            ),
+        )
+        assertFalse(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = false,
+                existingTranscript = null,
+                retranscribeAudio = true,
+                diarizationEnabled = true,
+                hasSpeakerModels = true,
+                hasSpeechModel = true,
+            ),
+        )
+        assertFalse(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = true,
+                existingTranscript = null,
+                retranscribeAudio = true,
+                diarizationEnabled = false,
+                hasSpeakerModels = true,
+                hasSpeechModel = true,
+            ),
+        )
+        assertFalse(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = true,
+                existingTranscript = null,
+                retranscribeAudio = true,
+                diarizationEnabled = true,
+                hasSpeakerModels = false,
+                hasSpeechModel = true,
+            ),
+        )
+        assertFalse(
+            shouldRunTapeDiarization(
+                isTape = true,
+                hasAudio = true,
+                existingTranscript = null,
+                retranscribeAudio = true,
+                diarizationEnabled = true,
+                hasSpeakerModels = true,
+                hasSpeechModel = false,
+            ),
+        )
+    }
+
+    @Test
+    fun nonSpeechJoinedTranscriptDetectsBracketOnlySegments() {
+        fun seg(text: String) = TimedSegmentFfi(startMs = 0uL, endMs = 1_000uL, text = text)
+
+        assertEquals(
+            "[Music] [Coughing]",
+            nonSpeechJoinedTranscript(listOf(seg(" [Music] "), seg("[Coughing]"))),
+        )
+        assertEquals(
+            "[BLANK_AUDIO]",
+            nonSpeechJoinedTranscript(listOf(seg("[BLANK_AUDIO]"))),
+        )
+        assertEquals(
+            "[music playing]",
+            nonSpeechJoinedTranscript(listOf(seg("[music playing]"))),
+        )
+        assertNull(nonSpeechJoinedTranscript(listOf(seg("[Music]"), seg("Let's start."))))
+        assertNull(nonSpeechJoinedTranscript(listOf(seg("   "), seg(""))))
+        assertNull(nonSpeechJoinedTranscript(emptyList()))
     }
 }

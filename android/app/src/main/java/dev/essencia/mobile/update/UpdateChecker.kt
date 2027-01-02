@@ -88,11 +88,9 @@ internal fun validateApiUrl(rawUrl: String, isRedirect: Boolean) {
     }
 }
 
-// Single update line (maintainer call, 2026-12-15): there is no
-// Stable/Latest channel split — the updater always considers the
-// newest published release (prereleases included). One dev, one
-// line of builds; full releases appear in the same list and win
-// by publication time whenever they are newest.
+// Single stable release line: the updater considers only published
+// non-draft, non-prerelease releases and picks the newest by
+// publication time.
 
 /** One release asset (APK or checksum sidecar) from the GitHub API. */
 data class ReleaseAsset(
@@ -126,9 +124,9 @@ internal fun publishedAtEpochMs(iso: String?): Long? {
 /**
  * Is [release] newer than the installed build? Publication time
  * is compared against the build timestamp baked in at compile
- * time (every cut — dogfood prerelease or full release — is
- * published after it was built), and the installed build itself
- * is excluded by digest identity (see [isSameAsInstalled]).
+ * time (every release is published after it was built), and the
+ * installed build itself is excluded by digest identity (see
+ * [isSameAsInstalled]).
  */
 internal fun isUpdateAvailable(
     release: ReleaseInfo,
@@ -188,8 +186,8 @@ internal fun describeInstallStatus(status: Int, statusMessage: String?): String 
 
 // ---------------------------------------------------------------------------
 // GitHub-release JSON parsing (org.json — real parser, not regex
-// scraping; supply-chain hardening slice 2). Draft releases are
-// skipped here so a draft can never win the newest slot.
+// scraping; supply-chain hardening slice 2). Draft and prerelease
+// entries are skipped here so they can never win the newest slot.
 // ---------------------------------------------------------------------------
 
 /** One page of the releases list plus its item count (paging stop signal). */
@@ -237,8 +235,9 @@ private fun JSONObject.optNonBlankString(key: String): String? =
 
 internal fun parseReleaseObject(obj: JSONObject?): ReleaseInfo? {
     if (obj == null) return null
-    // Drafts are never installable updates — skip even when newest.
+    // Drafts and prereleases are never offered as updates — skip even when newest.
     if (obj.optBoolean("draft", false)) return null
+    if (obj.optBoolean("prerelease", false)) return null
     val tag = obj.optNonBlankString("tag_name") ?: return null
     val publishedMs = publishedAtEpochMs(obj.optNonBlankString("published_at")) ?: 0L
     val assets = mutableListOf<ReleaseAsset>()
@@ -357,8 +356,8 @@ object AppUpdater {
         }
     }
 
-    /** The newest published release overall (max published_at over
-     *  the whole list, order untrusted; prereleases included). */
+    /** The newest published stable release overall (max published_at over
+     *  the whole list, order untrusted; drafts and prereleases excluded). */
     fun fetchRelease(): ReleaseInfo =
         fetchNewestRelease()
             ?: throw UpdateException("latest release has no usable metadata")

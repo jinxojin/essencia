@@ -551,17 +551,22 @@ default, and tapping an active kind pill toggles it off.
   manual collection
   pills, read-only smart rows (`rule · N live`, member SemiBold;
   all counts/memberships from core `inspector_context`, never a
-  loaded page — ADR-0086), then a full-width `Process` Execute —
-  the sheet's one Execute — only when needed: not yet completed or
-  actively processing. That one Execute slot never doubles up:
-  while the capture is queued or processing, the telemetry strip
-  card (`EssenciaProcessingCard`, 2027-01-01) takes the same slot —
+  loaded page — ADR-0086), then the compact single-row action bar:
+  leading split button **`[ Process | ▾ ]`** (`Execute` Essential Yellow,
+  the sheet's one Execute) for incomplete/fallback captures or calm
+  monochrome `Secondary` **`[ Reprocess | ▾ ]`** for completed captures
+  (never yellow), followed by compact `48.dp` `AdwIconButton`s for
+  **Edit** (`UiIcon.Edit`), **Share** (`UiIcon.ShareUpload`), and
+  trailing **Move to Trash** (`UiIcon.Delete`, calm monochrome — never
+  red on rest). Tapping **`▾`** opens the one-time **Processing options**
+  sheet (engine override, conditional **Re-transcribe audio** switch,
+  conditional **Tape type** pills; never mutates `Settings > Local
+  Models`). While queued or processing, the telemetry strip card
+  (`EssenciaProcessingCard`, 2027-01-01) replaces the action row —
   stage verb + tabular counter + honest hairline + calm monochrome
   Stop; calm static yellow-tinted 1dp border — the hairline is the
-  single motion cue inside the card; the Stop dequeues the
-  capture, cancels the run cooperatively, and reveals Process with
-  no layout shift. The Share / Edit / Trash row (equal-weight
-  Secondary buttons) stays visible but disabled while processing.
+  single motion cue inside the card; Stop cancels cooperatively and
+  discards late output without wiping a previously completed capture.
   No section header over the meta/body blocks, no HLC id line,
   and no standing AI-status chip (ADR-0020) — processing state shows
   as the card's orbiting yellow border (ADR-0066; the "AI PROCESSING"

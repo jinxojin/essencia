@@ -102,7 +102,7 @@ read there, never restate from memory).
 | Vault adoption on conflict | Merge / two-step erase offer (ADR-0090, Phase 6b) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Same** (converged 2026-12-16: desktop ships the mirror merge/erase offer) |
 | Vault-key recovery envelope (ESSAKEY1) | Desktop Phase 6c 2026-12-28: `tests/vault_recovery_vectors.rs`, `src/services/peer_sync.rs`, `src/platform/file_picker.rs`, `src/ui/views/settings/peer_sync.rs` | **Core codec shipped 2026-12-28** (Step 2b-1: `essencia_core::vault_envelope` + the three FFI functions) + **Settings/onboarding UI shipped 2026-12-28** (Step 2b-2: `setup/VaultKeyBackup.kt` — Settings > Sync "Vault key" group with three action rows: Export key (passphrase sheet with live entropy meter + SAF `.essencia-key`), Restore key (ADR-0090 merge/erase choice), Rotate key (caveat + re-seal + paired-device removal) and the onboarding Step 3 restore entry) | **Converged** (2026-12-28): same format, both repos run the shared golden vector (ADR-0110 §3/§5.6/§6.4); HANDOFF D12 closed; Settings card order and action-row copy converged 2027-01-02 |
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Tape/Storage/Peer Sync/About — 7 tabs) | Drill-down pages (Appearance/Local Models/Capture/Tape/Storage/Sync/Local API/About — 8 pages) | **Different form**; groups mirror jobs |
-| App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
+| App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases (`prerelease: true` skipped by default, 2027-01-02 amendment), checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Homescreen widgets | — | 2×2 next-task (live vault read; flush 17sp sans-serif-medium title, succinct Doto-Medium due hero via `widgetTaskDueLabel` tinted by color resource; tap morphs open/return from widget bounds via `CLEAR_TASK` fresh launch) + 2×2 Text/Voice quick-capture pill buttons via trampoline (own `taskAffinity` — full app never opens) into the standalone composer no-screenshot branch, bottom-glide only, glyphs follow the icon pack + 2×2 Tape widget (ADR-0111 fast entry, label reads **Tape**, 16dp grid: TAPE dot title, centered 72×32 pack-aware twin-reel emblem, RECORD dot pill; persistent `widget_status_dot` tinted Signal Red live / `widget_muted` paused + 24sp Doto timer readout + combined status/marker dot strip + centered 58×26 active twin-reel emblem + Add marker/Pause/Stop glyph pills, with a screen-gated 1 Hz partial tick; resource-only colors); long-press app shortcuts Text/Voice/Sync/Tape via the same trampoline (Sync runs in background via SyncService cold-open). Widget readouts render through `widget/WidgetDotTextRenderer.kt` (Doto Medium, monospace fallback, white on transparent, proportional 0.60 auto-fit floor, optically centered colon). Theming is resource-based and device-matched (dark card = mobile-only `widgetSurface #1B1B1B` token, `widget_muted` `#525252` Light / `#8E8E8E` Dark); shortcut icons: Light transparent black glyphs, Dark adaptive icons (`#1B1B1B` background fills the circle, white glyphs at Light proportions) (ADR-0097) | **Mobile-only platform feature** |
 | Due-task reminders | Opt-in (default off) T−30 lead + 15m grace window, `(task_id, due_at)` dedup, Settings → Appearance switch, global toast + cross-OS notifications (`notify-send` Linux / `osascript` macOS / WinRT toast Windows) | Opt-in (default off) exact-alarm notification 30 min before a timed due task; single-chain scheduler, deduped per task@due, vault-fresh reads (ADR-0099) | **Same semantics**, different form (OS notification mechanism) |
 | Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
@@ -128,6 +128,33 @@ read there, never restate from memory).
 
 ## Log
 
+- **2027-01-02**: Essencia v0.8.1 / v0.2.1 lockstep patch — Inspector
+  **Reprocess** split button & one-time override sheet/panel converged
+  across both shells (incomplete/fallback `Process` keeps `Execute`
+  Essential Yellow, completed `Reprocess` uses calm monochrome
+  `Secondary`, `▾` opens one-time engine / re-transcribe / tape-type
+  overrides without mutating saved defaults; Mobile adds `UiIcon.Edit`
+  matching Desktop's `edit.svg`, 30 glyphs / 34 generated dot icons,
+  and compact `48.dp` `Edit` / `ShareUpload` / monochrome `Delete`
+  action bar; Desktop keeps `prior_ai_status` across Stop and atomically
+  dedupes/replaces obsolete open AI tasks inside `save_ai_result` while
+  preserving completed tasks). Diarized non-speech speaker-label gate
+  converged (both shells short-circuit bracket-only Whisper segments
+  before `sherpa-onnx` diarization AND strip leading `[MM:SS]`/`[H:MM:SS]`
+  + `<SpeakerLabel>:` prefixes only when a timestamp leads the line).
+  Mobile fixed Android Share-sheet coroutine cancellation (clears state
+  synchronously before dispatching save → refresh → auto-sync →
+  auto-process on the processor scope), reduced Settings and For You
+  first-composition work (Gate B C4), and amended the updater
+  (`UpdateChecker.parseReleaseObject`) to skip `prerelease: true`
+  releases by default (ADR-0092 amendment). Desktop fixed `1 update` /
+  `1 file` pluralization in `peer_sync.rs`, fixed `tape.rs` sample error
+  tint (`tokens.error`), and mirrored Mobile's speaker-model picker
+  (`Installed` / `Available to download`, `speaker_custom_summary`,
+  download busy gating, pure selection — delete stays in Manage model
+  files), retiring the 2026-12-31 "desktop picker state unverified" and
+  stale `tape.rs` copy notes. No new dependencies, SQLite migrations,
+  wire-format changes, or prompt edits (`prompt.rs` / `llm.rs` frozen).
 - **2027-01-02**: Pre-tag visual consistency sweep. Mobile
   `EssenciaProcessingCard` retires `processingOrbitBorder` and keeps the
   calm static 1dp border (yellow-tinted while active, `dividerSubtle`
@@ -192,9 +219,9 @@ read there, never restate from memory).
   helper; the Manage-model-files built-in row is renamed `Pyannote 3.0 +
   WeSpeaker` with `SPEAKER · … · ONNX · MIT / Apache-2.0` meta. This
   supersedes the picker anatomy in the settings-cleanup entry below.
-  Divergence: desktop picker state unverified (its checkout had in-flight
-  conflicts); mirror through the `docs/PRINCIPLES.md` coordination
-  protocol.
+  Divergence: **closed 2027-01-02** — Desktop `local_models.rs` now groups
+  `Installed` / `Available to download`, renders `speaker_custom_summary`,
+  gates downloads while busy, and keeps Delete strictly in Manage model files.
 - **2026-12-31**: Mobile settings cleanup Part 1 — speaker models picker
   and Tape page parity. Mobile `SpeakerModelPickerSheet` is pure
   selection now, matching the 2026-12-23 picker contract: the
@@ -211,11 +238,10 @@ read there, never restate from memory).
   page: `Your voice` owns the self profile (name + sample count,
   Rename/Forget) with quiet install captions; the single `Local Models`
   jump stays in Speaker separation; `Saved voices` lists only non-self
-  profiles (no You pill). Divergence: desktop `settings/tape.rs` still
-  carries the no-models `Install speaker models in Local Models.` copy
-  (observed 2026-12-31; its checkout had in-flight `local_ai.rs` merge
-  conflicts, so its picker state is unverified) — mirror through the
-  `docs/PRINCIPLES.md` coordination protocol. `prompt.rs`, dependencies,
+  profiles (no You pill). Divergence: **closed 2027-01-02** — Desktop
+  `settings/tape.rs` already uses quiet no-models captions (fixed
+  `sample.error` tint to `tokens.error`) and `local_models.rs` mirrors
+  the pure-selection picker. `prompt.rs`, dependencies,
   and migrations untouched.
 - **2026-12-30**: Mobile Pass 1 polish landed. Inspector: Option A layout
   — pinned header + voice player + Overview | Ask tab bar above a

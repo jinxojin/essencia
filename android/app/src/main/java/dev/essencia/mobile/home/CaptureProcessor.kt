@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
@@ -649,9 +650,49 @@ class CaptureProcessor(
         )
     }
 
+    /** Probes local/configured processing engines off the main thread for
+     *  the inspector's one-time engine override sheet. */
+    suspend fun probeEngineAvailability(): ProcessEngineAvailability =
+        withContext(Dispatchers.IO) {
+            val registry = ModelRegistry(context)
+            val engineConfig = EngineConfigStore.load(context)
+            val supported = NativeCpuGate.deviceSupported()
+            val resolvedText = registry.resolvedModelPath(ModelTask.TEXT)
+            val llamaReady = supported && resolvedText != null
+            val llamaSummary = when {
+                !supported -> "CPU unsupported"
+                resolvedText == null -> "Not installed"
+                else -> "Ready"
+            }
+            val liteRtFile = LiteRtImport.activeModelFile(
+                File(context.filesDir, "models"),
+                engineConfig.activeLiteRtPresetId,
+            )
+            val liteRtReady = liteRtFile != null
+            val liteRtSummary = if (liteRtReady) "Ready" else "Not installed"
+            val endpointConfig = CustomEndpointStore.load(context)
+            val customEndpointReady = endpointConfig.isConfigured
+            val customEndpointSummary = if (customEndpointReady) "Ready" else "Not configured"
+            ProcessEngineAvailability(
+                activeEngine = engineConfig.engine,
+                llamaReady = llamaReady,
+                llamaSummary = llamaSummary,
+                liteRtReady = liteRtReady,
+                liteRtSummary = liteRtSummary,
+                customEndpointReady = customEndpointReady,
+                customEndpointSummary = customEndpointSummary,
+                defaultTapeKind = engineConfig.tapeKindDefault,
+            )
+        }
+
     // Shared manual/automatic processing (ADR-0010): loads the
     // engine, runs the pipeline, unloads — one capture at a time.
-    fun processNote(note: CaptureFfi, onDone: () -> Unit = {}) {
+    // Optional [override] applies to this run only and is never persisted.
+    fun processNote(
+        note: CaptureFfi,
+        override: ProcessOverride? = null,
+        onDone: () -> Unit = {},
+    ) {
         val currentTransport = getTransport() ?: return
         val currentHandle = getHandle() ?: return
         processingNoteId = note.id
@@ -679,10 +720,14 @@ class CaptureProcessor(
                 // gate; otherwise empty paths ->
                 // honest deterministic fallback.
                 val selection = resolveSelection()
+                val effectiveEngine = resolveEffectiveEngine(selection.engineConfig.engine, override)
+                val effectiveTapeKind = resolveEffectiveTapeKind(selection.engineConfig.tapeKindDefault, override)
+                val retranscribeAudio = override?.retranscribeAudio == true
                 val effectiveReasoning =
                     selection.engineConfig.enableReasoning && selection.reasoningAllowed
                 // Experimental engine routing (2026-12-19): the
-                // persisted InferenceEngine decides between the linked
+                // effective InferenceEngine (saved default or one-time
+                // inspector override) decides between the linked
                 // llama.cpp backend (default, untouched) and the
                 // LiteRT-LM driver bridge. The ACTIVE bundle is the
                 // selected imported .litertlm when present, else the
@@ -691,9 +736,9 @@ class CaptureProcessor(
                 // processing failure: offer the one-tap fallback
                 // instead of an error.
                 val useLiteRt =
-                    selection.engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL
+                    effectiveEngine == InferenceEngine.LITERT_EXPERIMENTAL
                 val useCustomEndpoint =
-                    selection.engineConfig.engine == InferenceEngine.CUSTOM_ENDPOINT
+                    effectiveEngine == InferenceEngine.CUSTOM_ENDPOINT
                 val endpointConfig = if (useCustomEndpoint) {
                     CustomEndpointStore.load(context)
                 } else {
@@ -760,11 +805,17 @@ class CaptureProcessor(
                     val registry = ModelRegistry(context)
                     val speakerModelPaths = registry.resolveSpeakerModelPaths()
                     var precomputedTranscript: String? = null
-                    if (isTape && audioFilePath != null &&
-                        note.transcript.isNullOrBlank() &&
-                        selection.engineConfig.tapeDiarizationEnabled &&
-                        speakerModelPaths != null &&
-                        selection.speechModelPath.isNotEmpty()
+                    var priorTapeSegments: List<TapeSegmentFfi>? = null
+                    var tapeSegmentsModified = false
+                    if (shouldRunTapeDiarization(
+                            isTape = isTape,
+                            hasAudio = audioFilePath != null,
+                            existingTranscript = note.transcript,
+                            retranscribeAudio = retranscribeAudio,
+                            diarizationEnabled = selection.engineConfig.tapeDiarizationEnabled,
+                            hasSpeakerModels = speakerModelPaths != null,
+                            hasSpeechModel = selection.speechModelPath.isNotEmpty(),
+                        )
                     ) {
                         val sttThreads = selection.textThreadsBatch
                             .coerceAtLeast(selection.textThreads)
@@ -782,7 +833,7 @@ class CaptureProcessor(
                             currentTransport.transcribeWavChunkedTimed(
                                 captureId = note.id,
                                 speechModelPath = selection.speechModelPath,
-                                wavPath = audioFilePath,
+                                wavPath = audioFilePath!!,
                                 threads = sttThreads,
                                 initialPrompt = null,
                             )
@@ -799,62 +850,83 @@ class CaptureProcessor(
                                 "timed whisper failed ($errClass); falling back to standard transcribe",
                             )
                         } else if (!timedSegments.isNullOrEmpty()) {
-                            val diarizeStage = ProcessingStage(note.id, "diarize", 0, 0)
-                            kotlinStageOverride.set(diarizeStage)
-                            _processingStage.value = diarizeStage
-                            val diarizeResult = try {
-                                runCatching {
-                                    speakerDiarizer.diarize(
-                                        segModelPath = speakerModelPaths.segmentationPath,
-                                        embModelPath = speakerModelPaths.embeddingPath,
-                                        wavPath = audioFilePath,
-                                    )
+                            val nonSpeechText = nonSpeechJoinedTranscript(timedSegments)
+                            if (nonSpeechText != null) {
+                                Log.i(
+                                    "CaptureProcessor",
+                                    "skipping speaker diarization for bracket-only non-speech transcript",
+                                )
+                                precomputedTranscript = nonSpeechText
+                            } else {
+                                val diarizeStage = ProcessingStage(note.id, "diarize", 0, 0)
+                                kotlinStageOverride.set(diarizeStage)
+                                _processingStage.value = diarizeStage
+                                val diarizeResult = try {
+                                    runCatching {
+                                        speakerDiarizer.diarize(
+                                            segModelPath = speakerModelPaths!!.segmentationPath,
+                                            embModelPath = speakerModelPaths.embeddingPath,
+                                            wavPath = audioFilePath!!,
+                                        )
+                                    }
+                                } finally {
+                                    kotlinStageOverride.set(null)
                                 }
-                            } finally {
-                                kotlinStageOverride.set(null)
-                            }
-                            if (entry.cancelled.get()) {
-                                throw CancellationException("capture processing cancelled")
-                            }
-                            val diarized = diarizeResult.getOrNull()
-                            val currentCore = getHandle()
-                            if (diarized != null && diarized.turns.isNotEmpty() &&
-                                currentCore != null
-                            ) {
-                                val alignedResult = runCatching {
-                                    currentCore.alignAndStoreTapeSpeakers(
-                                        captureId = note.id,
-                                        timedSegments = timedSegments,
-                                        turns = diarized.turns,
-                                        clusters = diarized.clusters,
-                                    )
+                                if (entry.cancelled.get()) {
+                                    throw CancellationException("capture processing cancelled")
                                 }
-                                precomputedTranscript = alignedResult.getOrNull()
-                                    ?.takeIf { it.isNotBlank() }
-                                if (precomputedTranscript == null) {
+                                val diarized = diarizeResult.getOrNull()
+                                val currentCore = getHandle()
+                                if (diarized != null && diarized.turns.isNotEmpty() &&
+                                    currentCore != null
+                                ) {
+                                    if (note.aiStatus == "completed") {
+                                        priorTapeSegments = runCatching {
+                                            currentCore.listTapeSegments(note.id)
+                                        }.getOrNull()
+                                    }
+                                    val alignedResult = runCatching {
+                                        currentCore.alignAndStoreTapeSpeakers(
+                                            captureId = note.id,
+                                            timedSegments = timedSegments,
+                                            turns = diarized.turns,
+                                            clusters = diarized.clusters,
+                                        )
+                                    }
+                                    precomputedTranscript = alignedResult.getOrNull()
+                                        ?.takeIf { it.isNotBlank() }
+                                    if (precomputedTranscript != null) {
+                                        tapeSegmentsModified = true
+                                    } else {
+                                        restoreTapeSegmentsIfModified(
+                                            currentCore,
+                                            note.id,
+                                            priorTapeSegments,
+                                        )
+                                        Log.w(
+                                            "CaptureProcessor",
+                                            "speaker alignment fallback (${alignedResult.exceptionOrNull()?.javaClass?.simpleName ?: "empty"})",
+                                        )
+                                        precomputedTranscript =
+                                            formatPlainTimedTranscriptWithMarkers(
+                                                timedSegments,
+                                                dev.essencia.mobile.capture.parseTimestampMarkers(note.body)
+                                                    .map { it.timestampMs.toULong() },
+                                            )
+                                    }
+                                } else {
+                                    val reason = diarizeResult.exceptionOrNull()?.javaClass?.simpleName
+                                        ?: "turns=0"
                                     Log.w(
                                         "CaptureProcessor",
-                                        "speaker alignment fallback (${alignedResult.exceptionOrNull()?.javaClass?.simpleName ?: "empty"})",
+                                        "speaker diarization fallback ($reason)",
                                     )
-                                    precomputedTranscript =
-                                        formatPlainTimedTranscriptWithMarkers(
-                                            timedSegments,
-                                            dev.essencia.mobile.capture.parseTimestampMarkers(note.body)
-                                                .map { it.timestampMs.toULong() },
-                                        )
+                                    precomputedTranscript = formatPlainTimedTranscriptWithMarkers(
+                                        timedSegments,
+                                        dev.essencia.mobile.capture.parseTimestampMarkers(note.body)
+                                            .map { it.timestampMs.toULong() },
+                                    )
                                 }
-                            } else {
-                                val reason = diarizeResult.exceptionOrNull()?.javaClass?.simpleName
-                                    ?: "turns=0"
-                                Log.w(
-                                    "CaptureProcessor",
-                                    "speaker diarization fallback ($reason)",
-                                )
-                                precomputedTranscript = formatPlainTimedTranscriptWithMarkers(
-                                    timedSegments,
-                                    dev.essencia.mobile.capture.parseTimestampMarkers(note.body)
-                                        .map { it.timestampMs.toULong() },
-                                )
                             }
                         }
                     }
@@ -881,46 +953,67 @@ class CaptureProcessor(
                                 autoDiscardScreenshots =
                                     selection.engineConfig.autoDiscardScreenshots,
                                 tapeKindDefault =
-                                    selection.engineConfig.tapeKindDefault.storageKey,
+                                    effectiveTapeKind.storageKey,
                             ),
                         precomputedTranscript = precomputedTranscript,
+                        ignoreExistingTranscript = retranscribeAudio,
                     )
-                    if (useLiteRt) {
-                        liteRtAttempted = true
-                        // RAM honesty: drop the resident llama.cpp
-                        // engines before LiteRT-LM loads its bundle.
-                        runCatching { currentTransport.unloadProcessingEngine() }
-                        val driver = liteRtDriverOrCreate(
-                            liteRtActiveFile,
-                            preferGpu = selection.engineConfig.liteRtCaptureUseGpu,
-                        )
-                            ?: throw IllegalStateException(
-                                "selected LiteRT-LM model is not available",
-                            )
-                        // A Stop aimed at an earlier run must never abort
-                        // this one: the flag is per capture run.
-                        driver.clearCaptureCancel()
-                        currentTransport.processAndApplyCaptureWithDriver(request, driver)
-                    } else if (useCustomEndpoint && endpointConfig != null) {
-                        endpointAttempted = true
-                        runCatching { currentTransport.unloadProcessingEngine() }
-                        closeLiteRtDriver()
-                        val driver = CustomEndpointDriver(endpointConfig, endpointApiKey)
-                        activeEndpointDriver = driver
-                        try {
-                            currentTransport.processAndApplyCaptureWithDriver(request, driver)
-                        } finally {
-                            if (activeEndpointDriver === driver) {
-                                activeEndpointDriver = null
-                            }
+                    if (entry.cancelled.get()) {
+                        if (tapeSegmentsModified) {
+                            restoreTapeSegmentsIfModified(getHandle(), note.id, priorTapeSegments)
                         }
-                    } else {
-                        // Stable path unchanged — but free the
-                        // experimental engine's memory first if it was
-                        // previously active.
-                        closeLiteRtDriver()
-                        currentTransport.processAndApplyCapture(request)
+                        throw CancellationException("capture processing cancelled")
                     }
+                    val processOutcome = try {
+                        if (useLiteRt) {
+                            liteRtAttempted = true
+                            // RAM honesty: drop the resident llama.cpp
+                            // engines before LiteRT-LM loads its bundle.
+                            runCatching { currentTransport.unloadProcessingEngine() }
+                            val driver = liteRtDriverOrCreate(
+                                liteRtActiveFile,
+                                preferGpu = selection.engineConfig.liteRtCaptureUseGpu,
+                            )
+                                ?: throw IllegalStateException(
+                                    "selected LiteRT-LM model is not available",
+                                )
+                            // A Stop aimed at an earlier run must never abort
+                            // this one: the flag is per capture run.
+                            driver.clearCaptureCancel()
+                            currentTransport.processAndApplyCaptureWithDriver(request, driver)
+                        } else if (useCustomEndpoint && endpointConfig != null) {
+                            endpointAttempted = true
+                            runCatching { currentTransport.unloadProcessingEngine() }
+                            closeLiteRtDriver()
+                            val driver = CustomEndpointDriver(endpointConfig, endpointApiKey)
+                            activeEndpointDriver = driver
+                            try {
+                                currentTransport.processAndApplyCaptureWithDriver(request, driver)
+                            } finally {
+                                if (activeEndpointDriver === driver) {
+                                    activeEndpointDriver = null
+                                }
+                            }
+                        } else {
+                            // Stable path unchanged — but free the
+                            // experimental engine's memory first if it was
+                            // previously active.
+                            closeLiteRtDriver()
+                            currentTransport.processAndApplyCapture(request)
+                        }
+                    } catch (t: Throwable) {
+                        if (tapeSegmentsModified) {
+                            restoreTapeSegmentsIfModified(getHandle(), note.id, priorTapeSegments)
+                        }
+                        throw t
+                    }
+                    if (entry.cancelled.get() && tapeSegmentsModified && priorTapeSegments != null) {
+                        val storedCapture = runCatching { getHandle()?.getCapture(note.id) }.getOrNull()
+                        if (storedCapture != null && storedCapture.transcript != precomputedTranscript) {
+                            restoreTapeSegmentsIfModified(getHandle(), note.id, priorTapeSegments)
+                        }
+                    }
+                    processOutcome
                 }
                 // Late-output guard (inspector Stop): a cancel that landed
                 // while the blocking native call was in flight discards
@@ -1445,28 +1538,25 @@ fun rememberCaptureProcessor(
     // URL saves as kind='web' with links[], other text saves as a
     // note (capture never waits).
     LaunchedEffect(handle, sharedTextState.value) {
-        val text = sharedTextState.value ?: return@LaunchedEffect
         val current = handle ?: return@LaunchedEffect
-        try {
-            val saved = withContext(Dispatchers.IO) {
-                saveSharedTextCapture(current, text)
+        dispatchPendingSharedText(scope, sharedTextState) { text ->
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    saveSharedTextCapture(current, text)
+                }
+                processor.refreshNotes()
+                AutoSync.schedule(context)
+                processor.maybeAutoProcess(saved.id)
+                processor.notice = if (saved.kind == "web") {
+                    "Shared link saved."
+                } else {
+                    "Shared text saved as a note."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "failed to save shared text"
             }
-            sharedTextState.value = null
-            processor.refreshNotes()
-            AutoSync.schedule(context)
-            processor.maybeAutoProcess(saved.id)
-            processor.notice = if (saved.kind == "web") {
-                "Shared link saved."
-            } else {
-                "Shared text saved as a note."
-            }
-        } catch (e: CancellationException) {
-            // Effect relaunched (state write above cancels this job);
-            // cancellation is not an intake failure.
-            throw e
-        } catch (e: Exception) {
-            sharedTextState.value = null
-            processor.error = e.message ?: "failed to save shared text"
         }
     }
 
@@ -1474,40 +1564,39 @@ fun rememberCaptureProcessor(
     // save through the workspace core, then auto-process like any
     // other capture. Runs once per delivered intent batch.
     LaunchedEffect(pendingImageUrisState.value, handle) {
-        val uris = pendingImageUrisState.value
-        if (uris.isEmpty()) return@LaunchedEffect
         val current = handle ?: return@LaunchedEffect
-        pendingImageUrisState.value = emptyList()
-        uris.forEach { uri ->
-            try {
-                val saved = withContext(Dispatchers.IO) {
-                    val file = File(
-                        context.cacheDir,
-                        "shared-${System.currentTimeMillis()}.img",
-                    )
-                    try {
-                        val input = context.contentResolver.openInputStream(uri)
-                            ?: throw IllegalStateException("could not read shared image")
-                        input.use { stream ->
-                            file.outputStream().use { stream.copyTo(it) }
-                        }
-                        current.saveImageCapture(
-                            file.absolutePath,
-                            sharedImageTitle(context, uri),
-                            File(context.filesDir, "blobs").absolutePath,
+        dispatchPendingSharedBatch(scope, pendingImageUrisState) { uris ->
+            uris.forEach { uri ->
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        val file = File(
+                            context.cacheDir,
+                            "shared-${System.currentTimeMillis()}.img",
                         )
-                    } finally {
-                        runCatching { file.delete() }
+                        try {
+                            val input = context.contentResolver.openInputStream(uri)
+                                ?: throw IllegalStateException("could not read shared image")
+                            input.use { stream ->
+                                file.outputStream().use { stream.copyTo(it) }
+                            }
+                            current.saveImageCapture(
+                                file.absolutePath,
+                                sharedImageTitle(context, uri),
+                                File(context.filesDir, "blobs").absolutePath,
+                            )
+                        } finally {
+                            runCatching { file.delete() }
+                        }
                     }
+                    processor.refreshNotes()
+                    AutoSync.schedule(context)
+                    processor.notice = "Shared image saved."
+                    processor.maybeAutoProcess(saved.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    processor.error = e.message ?: "failed to save shared image"
                 }
-                processor.refreshNotes()
-                AutoSync.schedule(context)
-                processor.notice = "Shared image saved."
-                processor.maybeAutoProcess(saved.id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                processor.error = e.message ?: "failed to save shared image"
             }
         }
     }
@@ -1875,4 +1964,48 @@ internal fun resolveFallbackNotices(
     // Clean run: retire any stale engine notice; the general notice is
     // left untouched (success is silent per ADR-0067).
     return FallbackNotices()
+}
+
+private fun restoreTapeSegmentsIfModified(
+    core: CoreHandle?,
+    captureId: String,
+    snapshot: List<TapeSegmentFfi>?,
+) {
+    if (core == null || snapshot == null) return
+    runCatching { core.replaceTapeSegments(captureId, snapshot) }
+}
+
+/**
+ * Consume pending share-sheet text synchronously before launching on the
+ * scaffold [scope] so Compose cancelling the LaunchedEffect on state clear
+ * never cancels save, refresh, sync scheduling, or auto-process.
+ */
+internal fun dispatchPendingSharedText(
+    scope: CoroutineScope,
+    pendingState: MutableState<String?>,
+    onSave: suspend (String) -> Unit,
+) {
+    val text = pendingState.value ?: return
+    pendingState.value = null
+    scope.launch {
+        onSave(text)
+    }
+}
+
+/**
+ * Consume a pending share-sheet batch synchronously before launching on the
+ * scaffold [scope] so Compose cancelling the LaunchedEffect on state clear
+ * never cancels batch intake.
+ */
+internal fun <T> dispatchPendingSharedBatch(
+    scope: CoroutineScope,
+    pendingState: MutableState<List<T>>,
+    onSaveBatch: suspend (List<T>) -> Unit,
+) {
+    val items = pendingState.value
+    if (items.isEmpty()) return
+    pendingState.value = emptyList()
+    scope.launch {
+        onSaveBatch(items)
+    }
 }

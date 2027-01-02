@@ -1596,33 +1596,85 @@ fn from_extraction(
     }
 }
 
-/// True when a transcript carries no spoken words: at least one bracketed
-/// non-speech marker such as "[Music]" / "[BLANK_AUDIO]" / "[silence]",
-/// with only whitespace outside brackets. Any word, code, or identifier
-/// outside brackets (including "e6d4-0638" or "[Music] call mom") is a
-/// normal capture.
-fn is_non_speech_transcript(text: &str) -> bool {
-    let mut rest = String::new();
-    let mut saw_bracket = false;
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '[' {
-            saw_bracket = true;
-            let mut closed = false;
-            for inner in chars.by_ref() {
-                if inner == ']' {
-                    closed = true;
-                    break;
-                }
-            }
-            if !closed {
-                return false;
-            }
-        } else {
-            rest.push(c);
+fn is_timestamp_bracket(inner: &str) -> bool {
+    let mut parts = inner.split(':');
+    let (Some(first), Some(second)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match parts.next() {
+        None => all_digits(first) && second.len() == 2 && all_digits(second),
+        Some(third) => {
+            parts.next().is_none()
+                && all_digits(first)
+                && second.len() == 2
+                && all_digits(second)
+                && third.len() == 2
+                && all_digits(third)
         }
     }
-    saw_bracket && rest.chars().all(char::is_whitespace)
+}
+
+/// True when a transcript carries no spoken words: at least one non-blank
+/// line and at least one balanced bracketed non-speech marker such as
+/// "[Music]" / "[BLANK_AUDIO]" / "[silence]", with only whitespace outside
+/// brackets. On each line, a leading `[MM:SS]` or `[H:MM:SS]` timestamp
+/// bracket is stripped; only when that timestamp leads the line may a
+/// following whitespace-delimited `<SpeakerLabel>:` prefix also be stripped
+/// (so `"Note: [draft]"` is never stripped and returns `false`). Any word,
+/// code, or identifier outside brackets (including "e6d4-0638" or
+/// "[Music] call mom") is a normal capture.
+fn is_non_speech_transcript(text: &str) -> bool {
+    let mut saw_non_blank_line = false;
+    let mut saw_bracket = false;
+    for raw_line in text.lines() {
+        let mut line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        saw_non_blank_line = true;
+        if let Some(after_open) = line.strip_prefix('[')
+            && let Some(close) = after_open.find(']')
+            && is_timestamp_bracket(&after_open[..close])
+        {
+            let after_ts = &after_open[close + 1..];
+            let trimmed_after_ts = after_ts.trim_start();
+            line = if trimmed_after_ts.len() < after_ts.len()
+                && let Some(colon) = trimmed_after_ts.find(':')
+            {
+                let label = &trimmed_after_ts[..colon];
+                if !label.is_empty() && !label.contains(['[', ']', '\n', '\r']) {
+                    &trimmed_after_ts[colon + 1..]
+                } else {
+                    after_ts
+                }
+            } else {
+                after_ts
+            };
+        }
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            if c == '[' {
+                saw_bracket = true;
+                let mut closed = false;
+                for inner in chars.by_ref() {
+                    if inner == '[' {
+                        return false;
+                    }
+                    if inner == ']' {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return false;
+                }
+            } else if !c.is_whitespace() {
+                return false;
+            }
+        }
+    }
+    saw_non_blank_line && saw_bracket
 }
 
 /// Deterministic summary punctuation: keep `!`/`?`/ellipsis, otherwise

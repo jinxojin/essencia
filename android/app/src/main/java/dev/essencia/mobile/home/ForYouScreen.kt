@@ -128,18 +128,12 @@ fun ForYouScreen(
             now = LocalDateTime.now()
         }
     }
-    val today = now.toLocalDate()
-    val pending = remember(tasks, trashedCaptureIds) { pendingTasks(tasks, trashedCaptureIds) }
-    val overdue = remember(tasks, today, trashedCaptureIds) { overdueTasks(tasks, today, trashedCaptureIds) }
-    val todays = remember(tasks, today, trashedCaptureIds) { todaysTasks(tasks, today, trashedCaptureIds) }
-    val upcoming = remember(tasks, today, trashedCaptureIds) { upcomingTasks(tasks, today, trashedCaptureIds) }
-    val undated = remember(tasks, trashedCaptureIds) { undatedTasks(tasks, trashedCaptureIds) }
+    val partitions = remember(tasks, trashedCaptureIds, now) {
+        computeForYouPartitions(tasks, now.toLocalDate(), trashedCaptureIds, now)
+    }
     // Filter pills (2026-12-14 rework, official Tasks style):
     // null = the full partitioned home; a bucket shows only that
     // bucket's section. Past = completed tasks.
-    val tomorrows = remember(tasks, today, trashedCaptureIds) { tomorrowsTasks(tasks, today, trashedCaptureIds) }
-    val future = remember(tasks, today, trashedCaptureIds) { futureTasks(tasks, today, trashedCaptureIds) }
-    val completed = remember(tasks, trashedCaptureIds) { completedTasks(tasks, trashedCaptureIds) }
     var bucket by remember { mutableStateOf<String?>(null) }
     // Standalone task management (2026-12-23 handout): a task without
     // a source capture opens this sheet instead of an inspector; due
@@ -188,42 +182,42 @@ fun ForYouScreen(
             ) {
                 EssenciaPill(
                     label = "Overdue",
-                    count = overdue.size,
+                    count = partitions.overdue.size,
                     selected = bucket == "overdue",
                     onClick = { bucket = if (bucket == "overdue") null else "overdue" },
                     compact = true,
                 )
                 EssenciaPill(
                     label = "Today",
-                    count = todays.size,
+                    count = partitions.todays.size,
                     selected = bucket == "today",
                     onClick = { bucket = if (bucket == "today") null else "today" },
                     compact = true,
                 )
                 EssenciaPill(
                     label = "Tomorrow",
-                    count = tomorrows.size,
+                    count = partitions.tomorrows.size,
                     selected = bucket == "tomorrow",
                     onClick = { bucket = if (bucket == "tomorrow") null else "tomorrow" },
                     compact = true,
                 )
                 EssenciaPill(
                     label = "Future",
-                    count = future.size,
+                    count = partitions.future.size,
                     selected = bucket == "future",
                     onClick = { bucket = if (bucket == "future") null else "future" },
                     compact = true,
                 )
                 EssenciaPill(
                     label = "No date",
-                    count = undated.size,
+                    count = partitions.undated.size,
                     selected = bucket == "nodate",
                     onClick = { bucket = if (bucket == "nodate") null else "nodate" },
                     compact = true,
                 )
                 EssenciaPill(
                     label = "Past",
-                    count = completed.size,
+                    count = partitions.completed.size,
                     selected = bucket == "past",
                     onClick = { bucket = if (bucket == "past") null else "past" },
                     compact = true,
@@ -241,18 +235,21 @@ fun ForYouScreen(
                 ),
             ) {
             item {
-                PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks, today, trashedCaptureIds))
+                PendingTasksHero(
+                    pendingCount = partitions.pending.size,
+                    overdue = partitions.overdue.size,
+                )
             }
             if (bucket == null) {
                 // ADR-0070: pending tasks partitioned by due date —
                 // overdue (yesterday and earlier) only when present, then
                 // today (always, with its empty state), then upcoming
                 // (tomorrow and later) only when present.
-                if (overdue.isNotEmpty()) {
+                if (partitions.overdue.isNotEmpty()) {
                     item {
                         DueTasksSection(
                             title = "Overdue",
-                            tasks = overdue,
+                            items = partitions.overdue,
                             now = now,
                             onToggleTask = onToggleTask,
                             onOpenTask = { task -> handleOpenTask(task) },
@@ -262,7 +259,7 @@ fun ForYouScreen(
                 item {
                     DueTasksSection(
                         title = "Today",
-                        tasks = todays,
+                        items = partitions.todays,
                         now = now,
                         emptyTitle = "Nothing due today",
                         emptyBody = "Tasks due today will appear here.",
@@ -270,11 +267,11 @@ fun ForYouScreen(
                         onOpenTask = { task -> handleOpenTask(task) },
                     )
                 }
-                if (upcoming.isNotEmpty()) {
+                if (partitions.upcoming.isNotEmpty()) {
                     item {
                         DueTasksSection(
                             title = "Upcoming",
-                            tasks = upcoming,
+                            items = partitions.upcoming,
                             now = now,
                             onToggleTask = onToggleTask,
                             onOpenTask = { task -> handleOpenTask(task) },
@@ -288,7 +285,7 @@ fun ForYouScreen(
                     when (bucket) {
                         "overdue" -> DueTasksSection(
                             title = "Overdue",
-                            tasks = overdue,
+                            items = partitions.overdue,
                             now = now,
                             emptyTitle = "Nothing overdue",
                             emptyBody = "Overdue tasks will appear here.",
@@ -297,7 +294,7 @@ fun ForYouScreen(
                         )
                         "tomorrow" -> DueTasksSection(
                             title = "Tomorrow",
-                            tasks = tomorrows,
+                            items = partitions.tomorrows,
                             now = now,
                             emptyTitle = "Nothing due tomorrow",
                             emptyBody = "Tasks due tomorrow will appear here.",
@@ -306,7 +303,7 @@ fun ForYouScreen(
                         )
                         "future" -> DueTasksSection(
                             title = "Upcoming",
-                            tasks = future,
+                            items = partitions.future,
                             now = now,
                             emptyTitle = "Nothing coming up",
                             emptyBody = "Tasks due after tomorrow will appear here.",
@@ -315,7 +312,7 @@ fun ForYouScreen(
                         )
                         "nodate" -> DueTasksSection(
                             title = "No date",
-                            tasks = undated,
+                            items = partitions.undated,
                             now = now,
                             emptyTitle = "No undated tasks",
                             emptyBody = "Pending tasks without a due date will appear here.",
@@ -324,7 +321,7 @@ fun ForYouScreen(
                         )
                         "past" -> DueTasksSection(
                             title = "Completed",
-                            tasks = completed,
+                            items = partitions.completed,
                             now = now,
                             emptyTitle = "Nothing completed yet",
                             emptyBody = "Completed tasks will appear here.",
@@ -333,7 +330,7 @@ fun ForYouScreen(
                         )
                         else -> DueTasksSection(
                             title = "Today",
-                            tasks = todays,
+                            items = partitions.todays,
                             now = now,
                             emptyTitle = "Nothing due today",
                             emptyBody = "Tasks due today will appear here.",
@@ -460,7 +457,7 @@ fun ForYouScreen(
 @Composable
 private fun DueTasksSection(
     title: String,
-    tasks: List<TaskFfi>,
+    items: List<ForYouTaskItem>,
     now: LocalDateTime,
     emptyTitle: String? = null,
     emptyBody: String = "",
@@ -468,7 +465,7 @@ private fun DueTasksSection(
     onOpenTask: (TaskFfi) -> Unit,
 ) {
     Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
-    if (tasks.isEmpty()) {
+    if (items.isEmpty()) {
         if (emptyTitle != null) {
             AdwPreferencesGroup(title = title) {
                 EssenciaEmptyState(
@@ -485,17 +482,19 @@ private fun DueTasksSection(
                 animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
             ),
         ) {
-            tasks.forEachIndexed { index, task ->
+            items.forEachIndexed { index, item ->
                 if (index > 0) {
                     EssenciaDivider()
                 }
-                key(task.id) {
+                key(item.task.id) {
                     Box(modifier = Modifier.padding(horizontal = EssenciaSpacing.md)) {
                         DueTaskRow(
-                            task = task,
+                            task = item.task,
                             now = now,
-                            onToggle = { beatMs -> onToggleTask(task, beatMs) },
-                            onOpen = { onOpenTask(task) },
+                            isOverdue = item.isOverdue,
+                            dueLabel = item.dueLabel,
+                            onToggle = { beatMs -> onToggleTask(item.task, beatMs) },
+                            onOpen = { onOpenTask(item.task) },
                         )
                     }
                 }
@@ -510,9 +509,9 @@ private fun DueTasksSection(
  * tasks" said the same thing twice — the count line says it once.
  */
 @Composable
-private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
+private fun PendingTasksHero(pendingCount: Int, overdue: Int) {
     val colors = EssenciaTheme.colors
-    val count = pending.size
+    val count = pendingCount
     AdwBoxedList {
         AdwRowContainer {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -607,12 +606,14 @@ internal fun DueTaskRow(
     now: LocalDateTime,
     onToggle: (Long) -> Unit,
     onOpen: () -> Unit,
+    isOverdue: Boolean = task.status != "completed" && taskIsOverdue(task, now),
+    dueLabel: String = taskDueLabel(task, now),
 ) {
     val colors = EssenciaTheme.colors
     // Completed rows (the Past bucket): filled checkbox, reopen
     // semantics, never red for a past due label.
     val completed = task.status == "completed"
-    val overdue = !completed && taskIsOverdue(task, now)
+    val overdue = !completed && isOverdue
     // Check-off choreography (2026-12-24 micro-interactions handout):
     // completing plays a CHECK_BEAT_MS visual beat (fill, title strike,
     // checkmark pop) before the row leaves its open bucket, so the
@@ -626,8 +627,8 @@ internal fun DueTaskRow(
     // Safety reset: if toggleTask fails asynchronously or returns early
     // without flipping [completed], clear the optimistic beat so the
     // checkbox never gets stuck checked and unresponsive.
-    LaunchedEffect(pendingComplete) {
-        if (pendingComplete) {
+    if (pendingComplete) {
+        LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(EssenciaMotion.CHECK_BEAT_MS + 1_500L)
             pendingComplete = false
         }
@@ -665,7 +666,6 @@ internal fun DueTaskRow(
                 visualCompleted = visualCompleted,
             )
         }
-        val dueLabel = taskDueLabel(task, now)
         if (dueLabel.isNotBlank()) {
             // Undated rows drop the trailing label entirely so the
             // title gets the full row width (2026-12-23 handout).

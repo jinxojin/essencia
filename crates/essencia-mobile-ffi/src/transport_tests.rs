@@ -86,6 +86,7 @@ fn driver_stt_threads_use_prefill_cores_not_decode_threads() {
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
         precomputed_transcript: None,
+        ignore_existing_transcript: false,
     };
     assert_eq!(driver_stt_threads(&request), 4);
     request.text_threads = 4;
@@ -353,6 +354,7 @@ fn process_and_apply_without_engine_uses_deterministic_fallback() {
             vision_projector_path: String::new(),
             engine_config: EngineConfigFfi::default(),
             precomputed_transcript: None,
+            ignore_existing_transcript: false,
         })
         .unwrap();
     assert_eq!(outcome.mode, "text");
@@ -401,6 +403,7 @@ fn process_resolves_synced_audio_asset_from_blob_dir() {
             vision_projector_path: String::new(),
             engine_config: EngineConfigFfi::default(),
             precomputed_transcript: None,
+            ignore_existing_transcript: false,
         })
         .unwrap();
     assert_eq!(outcome.mode, "voice");
@@ -429,6 +432,7 @@ fn process_and_apply_capture_dedupes_existing_tasks_on_reprocess() {
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
         precomputed_transcript: None,
+        ignore_existing_transcript: false,
     };
 
     let first = handle.process_and_apply_capture(request()).unwrap();
@@ -449,6 +453,233 @@ fn process_and_apply_capture_dedupes_existing_tasks_on_reprocess() {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].title, "  BUY COFFEE  ");
     assert_eq!(tasks[0].status, "completed");
+}
+
+#[test]
+fn reprocess_does_not_duplicate_linked_tasks_and_preserves_completed() {
+    struct ReplyBackend(String);
+    impl essencia_inference::InferenceBackend for ReplyBackend {
+        fn extract(
+            &mut self,
+            _request: &essencia_inference::ExtractionRequest,
+        ) -> Result<String, essencia_inference::InferenceError> {
+            Ok(self.0.clone())
+        }
+
+        fn transcribe(
+            &mut self,
+            _wav_path: &str,
+            _initial_prompt: Option<&str>,
+        ) -> Result<String, essencia_inference::InferenceError> {
+            Err(essencia_inference::InferenceError::Unavailable(
+                "no speech engine in test".to_owned(),
+            ))
+        }
+    }
+
+    let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+    let saved = core_a
+        .save_note(
+            "Launch prep".into(),
+            "Send recap and share recording.".into(),
+            None,
+        )
+        .unwrap();
+    let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+    let dir = unique_dir("reprocess-tasks");
+    let request = || ProcessCaptureRequestFfi {
+        capture_id: saved.id.clone(),
+        blob_dir: dir.to_string_lossy().into_owned(),
+        text_model_path: String::new(),
+        text_threads: 0,
+        text_threads_batch: 0,
+        speech_model_path: String::new(),
+        vision_projector_path: String::new(),
+        engine_config: EngineConfigFfi::default(),
+        precomputed_transcript: None,
+        ignore_existing_transcript: false,
+    };
+
+    let first_reply = r#"{"title":"Launch prep","summary":"Send recap.","tags":["work"],"extracted_tasks":[{"title":"Send recap","due_text":null}]}"#;
+    let first = handle
+        .process_and_apply_inner(
+            request(),
+            Box::new(ReplyBackend(first_reply.to_owned())),
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(first.ai_status, "completed");
+    assert_eq!(first.tasks_created, 1);
+
+    let initial_tasks = core_a.list_tasks(10).unwrap();
+    assert_eq!(initial_tasks.len(), 1);
+    let mut completed_task = initial_tasks[0].clone();
+    completed_task.status = "completed".into();
+    core_a.save_task(completed_task).unwrap();
+
+    let second_reply = r#"{"title":"Launch prep","summary":"Send recap and share recording.","tags":["work"],"extracted_tasks":[{"title":"Send recap","due_text":null},{"title":"Share recording","due_text":null}]}"#;
+    let second = handle
+        .process_and_apply_inner(
+            request(),
+            Box::new(ReplyBackend(second_reply.to_owned())),
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(second.ai_status, "completed");
+    assert_eq!(second.tasks_created, 1);
+
+    let tasks = core_a.list_tasks(10).unwrap();
+    assert_eq!(tasks.len(), 2);
+    let send_recap = tasks.iter().find(|t| t.title == "Send recap").unwrap();
+    assert_eq!(send_recap.status, "completed");
+    let share_recording = tasks.iter().find(|t| t.title == "Share recording").unwrap();
+    assert_ne!(share_recording.status, "completed");
+}
+
+#[test]
+fn retranscribe_ignores_stored_transcript_and_clears_stale_segments_on_no_speech() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RetranscribeBackend {
+        transcribe_calls: Arc<AtomicUsize>,
+        extract_calls: Arc<AtomicUsize>,
+        transcript: String,
+    }
+
+    impl essencia_inference::InferenceBackend for RetranscribeBackend {
+        fn extract(
+            &mut self,
+            _request: &essencia_inference::ExtractionRequest,
+        ) -> Result<String, essencia_inference::InferenceError> {
+            self.extract_calls.fetch_add(1, Ordering::SeqCst);
+            Err(essencia_inference::InferenceError::Unavailable(
+                "extract should not run on non-speech transcript".to_owned(),
+            ))
+        }
+
+        fn transcribe(
+            &mut self,
+            _wav_path: &str,
+            _initial_prompt: Option<&str>,
+        ) -> Result<String, essencia_inference::InferenceError> {
+            self.transcribe_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.transcript.clone())
+        }
+    }
+
+    let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+    let local_dir = unique_dir("retranscribe-local");
+    let blob_dir = unique_dir("retranscribe-blobs");
+    let audio_path = local_dir.join("tape.wav");
+    std::fs::write(&audio_path, b"RIFF-fake-wav-bytes").unwrap();
+    let saved = core_a
+        .save_voice_note(
+            "Team tape".into(),
+            audio_path.to_string_lossy().into_owned(),
+            1200,
+            blob_dir.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+
+    let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+    let entity = essencia_core::EntityId::parse(&saved.id).unwrap();
+    let old_transcript = "[00:00] Speaker 1: Old meeting words.";
+    let stale_segments = vec![essencia_core::diarization::AttributedSegment {
+        seq: 0,
+        start_ms: 0,
+        end_ms: 4_000,
+        cluster_id: 1,
+        speaker_profile_id: None,
+        speaker_label: "Speaker 1".to_owned(),
+        text: "Old meeting words.".to_owned(),
+    }];
+    handle
+        .workspace
+        .with(|db, engine| -> Result<(), CoreError> {
+            let mut cap = db.capture(&entity)?.unwrap();
+            cap.tags = vec![essencia_inference::TAPE_TAG.to_owned()];
+            engine.save_capture(db, &mut cap)?;
+
+            let mut enrichment = db.capture_raw(&entity)?.unwrap();
+            enrichment.summary = "Old summary.".to_owned();
+            enrichment.transcript = Some(old_transcript.to_owned());
+            enrichment.ai_status = "completed".to_owned();
+            engine.enrich_capture(db, &enrichment)?;
+
+            db.replace_tape_segments(&saved.id, &stale_segments)?;
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+
+    let transcribe_calls = Arc::new(AtomicUsize::new(0));
+    let extract_calls = Arc::new(AtomicUsize::new(0));
+    let make_request = || ProcessCaptureRequestFfi {
+        capture_id: saved.id.clone(),
+        blob_dir: blob_dir.to_string_lossy().into_owned(),
+        text_model_path: String::new(),
+        text_threads: 0,
+        text_threads_batch: 0,
+        speech_model_path: String::new(),
+        vision_projector_path: String::new(),
+        engine_config: EngineConfigFfi::default(),
+        precomputed_transcript: None,
+        ignore_existing_transcript: true,
+    };
+
+    // Cancelled run must leave completed capture, stored transcript, and stale segments intact.
+    let cancel_err = handle
+        .process_and_apply_inner(
+            make_request(),
+            Box::new(RetranscribeBackend {
+                transcribe_calls: transcribe_calls.clone(),
+                extract_calls: extract_calls.clone(),
+                transcript: "[00:00] Speaker 1: [Music]\n[00:12] Speaker 2: [Coughing]".to_owned(),
+            }),
+            &|| true,
+        )
+        .unwrap_err();
+    assert!(
+        cancel_err.to_string().contains("cancelled"),
+        "expected cancelled error, got: {cancel_err}"
+    );
+    assert_eq!(transcribe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(extract_calls.load(Ordering::SeqCst), 0);
+    let after_cancel = core_a.get_capture(saved.id.clone()).unwrap().unwrap();
+    assert_eq!(after_cancel.ai_status, "completed");
+    assert_eq!(after_cancel.transcript.as_deref(), Some(old_transcript));
+    let segs_after_cancel = handle
+        .workspace
+        .with(|db, _engine| db.list_tape_segments(&saved.id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(segs_after_cancel, stale_segments);
+
+    // Committed no-speech re-transcribe ignores stored transcript and clears stale segments.
+    let outcome = handle
+        .process_and_apply_inner(
+            make_request(),
+            Box::new(RetranscribeBackend {
+                transcribe_calls: transcribe_calls.clone(),
+                extract_calls: extract_calls.clone(),
+                transcript: "[00:00] Speaker 1: [Music]\n[00:12] Speaker 2: [Coughing]".to_owned(),
+            }),
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(outcome.ai_status, "fallback");
+    assert_eq!(transcribe_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(extract_calls.load(Ordering::SeqCst), 0);
+    let stored = core_a.get_capture(saved.id.clone()).unwrap().unwrap();
+    assert_eq!(stored.ai_status, "fallback");
+    assert_eq!(stored.transcript, None);
+    let segs_after = handle
+        .workspace
+        .with(|db, _engine| db.list_tape_segments(&saved.id))
+        .unwrap()
+        .unwrap();
+    assert!(segs_after.is_empty());
 }
 
 /// Fake backend answering the Stage 1 vision gate with the
@@ -524,6 +755,7 @@ fn screenshot_request(
             ..EngineConfigFfi::default()
         },
         precomputed_transcript: None,
+        ignore_existing_transcript: false,
     }
 }
 
@@ -601,6 +833,7 @@ fn cancelled_run_commits_nothing() {
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
         precomputed_transcript: None,
+        ignore_existing_transcript: false,
     };
 
     let err = handle
@@ -653,6 +886,7 @@ fn process_and_apply_skips_soft_trashed_capture() {
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
         precomputed_transcript: None,
+        ignore_existing_transcript: false,
     };
 
     let err = handle

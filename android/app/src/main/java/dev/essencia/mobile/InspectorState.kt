@@ -164,6 +164,26 @@ internal class InspectorState(
         }
     }
 
+    /** Re-fetch the open inspector note and its parity context after a
+     *  manual Process or Reprocess run finishes. No-op if another capture
+     *  (or none) is open. */
+    suspend fun refreshOpenInspector(captureId: String) {
+        if (fetchedNote?.id != captureId) return
+        val current = session.handle ?: return
+        try {
+            val refreshed = withContext(Dispatchers.IO) {
+                current.getCapture(captureId)
+            }
+            if (fetchedNote?.id != captureId) return
+            fetchedNote = refreshed
+            reloadInspectorContext(captureId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            processor.error = e.message ?: "could not refresh capture details"
+        }
+    }
+
     /** Live transcript update from Tape speaker actions (rename, remember,
      *  merge) so reopening or searching reflects the rewritten transcript. */
     fun onTranscriptUpdated(captureId: String, transcript: String) {

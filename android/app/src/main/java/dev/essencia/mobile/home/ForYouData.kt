@@ -14,6 +14,27 @@ private val dueClockFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val dueStampFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ENGLISH)
+private val ISO_OFFSET_REGEX = Regex(".*[+-]\\d{2}:\\d{2}$")
+
+/** Pre-parsed task row fields for single-pass For You partitioning and rendering. */
+data class ForYouTaskItem(
+    val task: TaskFfi,
+    val dueDateTime: LocalDateTime?,
+    val isOverdue: Boolean,
+    val dueLabel: String,
+)
+
+/** Single-pass partitioned buckets for the For You tab. */
+data class ForYouPartitions(
+    val pending: List<ForYouTaskItem>,
+    val overdue: List<ForYouTaskItem>,
+    val todays: List<ForYouTaskItem>,
+    val upcoming: List<ForYouTaskItem>,
+    val undated: List<ForYouTaskItem>,
+    val tomorrows: List<ForYouTaskItem>,
+    val future: List<ForYouTaskItem>,
+    val completed: List<ForYouTaskItem>,
+)
 
 /**
  * Pure derivations for the For You home tab (ADR-0017, amended by
@@ -58,7 +79,7 @@ fun overdueTaskCount(
 /** The structured due timestamp, per [taskDueDate]'s parsing rules. */
 fun taskDueDateTime(task: TaskFfi): LocalDateTime? {
     val raw = task.dueAt?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    if (raw.contains('T') && (raw.endsWith("Z") || Regex(".*[+-]\\d{2}:\\d{2}$").matches(raw))) {
+    if (raw.contains('T') && (raw.endsWith("Z") || ISO_OFFSET_REGEX.matches(raw))) {
         return runCatching {
             OffsetDateTime.parse(raw)
                 .toInstant()
@@ -92,10 +113,14 @@ fun taskDueDate(task: TaskFfi): LocalDate? = taskDueDateTime(task)?.toLocalDate(
  * writes back — display derivation only, the synced record is
  * untouched.
  */
-fun taskDueLabel(task: TaskFfi, now: LocalDateTime): String {
-    val due = taskDueDateTime(task) ?: return task.dueLabel
+private fun formatDueLabel(
+    task: TaskFfi,
+    due: LocalDateTime?,
+    today: LocalDate,
+): String {
+    if (due == null) return task.dueLabel
     val clock = due.format(dueClockFormatter)
-    return when (val days = ChronoUnit.DAYS.between(now.toLocalDate(), due.toLocalDate())) {
+    return when (val days = ChronoUnit.DAYS.between(today, due.toLocalDate())) {
         0L -> "Today $clock"
         1L -> "Tomorrow $clock"
         -1L -> "Yesterday $clock"
@@ -104,11 +129,118 @@ fun taskDueLabel(task: TaskFfi, now: LocalDateTime): String {
     }
 }
 
-/** True when [task] is overdue at [now]: stored status, or due time passed. */
-fun taskIsOverdue(task: TaskFfi, now: LocalDateTime): Boolean {
+fun taskDueLabel(task: TaskFfi, now: LocalDateTime): String =
+    formatDueLabel(task, taskDueDateTime(task), now.toLocalDate())
+
+private fun isTaskOverdue(
+    task: TaskFfi,
+    due: LocalDateTime?,
+    now: LocalDateTime,
+): Boolean {
     if (task.status == "overdue") return true
-    val due = taskDueDateTime(task) ?: return false
-    return due < now
+    return due != null && due < now
+}
+
+/** True when [task] is overdue at [now]: stored status, or due time passed. */
+fun taskIsOverdue(task: TaskFfi, now: LocalDateTime): Boolean =
+    isTaskOverdue(task, taskDueDateTime(task), now)
+
+private val compareItemDueAscending = Comparator<ForYouTaskItem> { a, b ->
+    val aDue = a.dueDateTime
+    val bDue = b.dueDateTime
+    when {
+        aDue != null && bDue != null ->
+            aDue.compareTo(bDue).takeIf { it != 0 }
+                ?: a.task.dueAt.orEmpty().compareTo(b.task.dueAt.orEmpty())
+        aDue != null -> -1 // dated before undated
+        bDue != null -> 1
+        else -> a.task.dueAt.orEmpty().compareTo(b.task.dueAt.orEmpty())
+    }
+}
+
+private val compareItemDueDescending = Comparator<ForYouTaskItem> { a, b ->
+    val aDue = a.dueDateTime
+    val bDue = b.dueDateTime
+    when {
+        aDue != null && bDue != null ->
+            bDue.compareTo(aDue).takeIf { it != 0 }
+                ?: b.task.dueAt.orEmpty().compareTo(a.task.dueAt.orEmpty())
+        aDue != null -> -1 // dated before undated
+        bDue != null -> 1
+        else -> b.task.dueAt.orEmpty().compareTo(a.task.dueAt.orEmpty())
+    }
+}
+
+/**
+ * Single-pass partitioner for the For You tab: parses each visible
+ * task's `due_at` once, derives `isOverdue` and `dueLabel` once,
+ * buckets all pending and completed tasks, and sorts using the cached
+ * [LocalDateTime] instead of re-parsing in comparator calls.
+ */
+fun computeForYouPartitions(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+    now: LocalDateTime = today.atStartOfDay(),
+): ForYouPartitions {
+    val tomorrow = today.plusDays(1)
+    val pending = ArrayList<ForYouTaskItem>()
+    val overdue = ArrayList<ForYouTaskItem>()
+    val todays = ArrayList<ForYouTaskItem>()
+    val undated = ArrayList<ForYouTaskItem>()
+    val tomorrows = ArrayList<ForYouTaskItem>()
+    val future = ArrayList<ForYouTaskItem>()
+    val completed = ArrayList<ForYouTaskItem>()
+
+    for (task in tasks) {
+        if (task.deleted || task.captureId in hiddenCaptureIds) continue
+        val due = taskDueDateTime(task)
+        val dueDate = due?.toLocalDate()
+        val label = formatDueLabel(task, due, today)
+        if (task.status == "completed") {
+            completed.add(
+                ForYouTaskItem(
+                    task = task,
+                    dueDateTime = due,
+                    isOverdue = false,
+                    dueLabel = label,
+                ),
+            )
+            continue
+        }
+        val item = ForYouTaskItem(
+            task = task,
+            dueDateTime = due,
+            isOverdue = isTaskOverdue(task, due, now),
+            dueLabel = label,
+        )
+        pending.add(item)
+        when {
+            dueDate == null -> undated.add(item)
+            dueDate.isBefore(today) -> overdue.add(item)
+            dueDate == today -> todays.add(item)
+            dueDate == tomorrow -> tomorrows.add(item)
+            else -> future.add(item)
+        }
+    }
+
+    overdue.sortWith(compareItemDueAscending)
+    todays.sortWith(compareItemDueAscending)
+    tomorrows.sortWith(compareItemDueAscending)
+    future.sortWith(compareItemDueAscending)
+    completed.sortWith(compareItemDueDescending)
+
+    return ForYouPartitions(
+        pending = pending,
+        overdue = overdue,
+        todays = todays,
+        // Every tomorrow date precedes every future date, so concatenation preserves ascending order.
+        upcoming = tomorrows + future,
+        undated = undated,
+        tomorrows = tomorrows,
+        future = future,
+        completed = completed,
+    )
 }
 
 /**

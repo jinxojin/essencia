@@ -11,7 +11,7 @@ class EssenciaIconsTest {
 
     @Test
     fun everyIconRoutesToADifferentResourceInBothPacks() {
-        assertEquals(29, UiIcon.entries.size)
+        assertEquals(30, UiIcon.entries.size)
         for (icon in UiIcon.entries) {
             val classic = EssenciaIcons.resource(EssenciaIconPack.Classic, icon)
             val dot = EssenciaIcons.resource(EssenciaIconPack.DotMatrix, icon)

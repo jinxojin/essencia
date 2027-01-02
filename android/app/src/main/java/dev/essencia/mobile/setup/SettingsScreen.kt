@@ -125,73 +125,14 @@ fun SettingsScreen(
     // value reads the service-pushed holder, never a poll.
     val localApiStatus by LocalApiStateHolder.status.collectAsState()
 
-    // Capture accessibles (ADR-0012): hotkey/notification/assistant prefs
-    // plus live accessibility-service status, refreshed on resume after
-    // returning from system Accessibility settings.
-    var volumeShortcut by remember {
-        mutableStateOf(CaptureAccessibles.volumeShortcut(context))
-    }
-    var assistAction by remember {
-        mutableStateOf(CaptureAccessibles.assistAction(context))
-    }
-    // Configurable Essential Key gestures (ADR-0037): stored action
-    // per press pattern, edited via the picker sheet below.
-    var essentialActions by remember {
-        mutableStateOf(
-            listOf(
-                CaptureAccessibles.GESTURE_SINGLE,
-                CaptureAccessibles.GESTURE_HOLD,
-                CaptureAccessibles.GESTURE_DOUBLE,
-                CaptureAccessibles.GESTURE_TRIPLE,
-            ).associateWith { gesture ->
-                CaptureAccessibles.essentialGestureAction(context, gesture)
-            },
-        )
-    }
-
-    var captureNotif by remember {
-        mutableStateOf(CaptureAccessibles.notificationEnabled(context))
-    }
-    var holdToTalk by remember {
-        mutableStateOf(CaptureAccessibles.holdToTalk(context))
-    }
-    var clipboardSuggest by remember {
-        mutableStateOf(CaptureAccessibles.clipboardSuggestEnabled(context))
-    }
+    // Hoisted root-visible preferences only; subpage-only prefs and
+    // Binder IPC live inside the LocalAi / Capture branch hosts so
+    // the Settings root pays zero unused reads on first composition.
     var autoProcess by remember {
         mutableStateOf(AutoProcessQueue.isEnabled(context))
     }
-    var gesturePrewarm by remember {
-        mutableStateOf(GesturePrewarm.isEnabled(context))
-    }
-    var engineAlwaysOn by remember {
-        mutableStateOf(EngineAlwaysOn.isEnabled(context))
-    }
     var tapeKindDefault by remember {
         mutableStateOf(EngineConfigStore.loadTapeKindDefault(context))
-    }
-    val settingsScope = rememberCoroutineScope()
-
-    // Turning "always on" on warms right now (same selection + gate
-    // the processor uses), so the user feels it immediately instead
-    // of at the next app launch. Best-effort, off the main thread.
-    fun warmEngineNow() {
-        val currentTransport = transport ?: return
-        settingsScope.launch {
-            val registry = ModelRegistry(context)
-            if (!NativeCpuGate.deviceSupported()) return@launch
-            val textPath = registry.resolvedModelPath(ModelTask.TEXT) ?: ""
-            val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
-            if (textPath.isEmpty() && speechPath.isEmpty()) return@launch
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    currentTransport.warmProcessingEngine(
-                        textPath,
-                        speechPath,
-                    )
-                }
-            }
-        }
     }
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -204,35 +145,15 @@ fun SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val accessibilityOn = remember(resumeTick) {
-        isEssentialKeyServiceEnabled(context)
-    }
-    val nothingPackages = remember(resumeTick) { nothingPackageStates(context) }
-    val singlePressFreed = nothingPackages.isNotEmpty() &&
-        nothingPackages.all { !it.enabled }
-
-    fun setCaptureNotif(enabled: Boolean) {
-        captureNotif = enabled
-        CaptureAccessibles.setNotificationEnabled(context, enabled)
-        if (enabled) {
-            CaptureNotification.show(context)
-        } else {
-            CaptureNotification.cancel(context)
+    // Resolved off the main thread after first composition so the root
+    // Capture row reflects live service status without Binder IPC on
+    // frame 1.
+    var accessibilityOn by remember { mutableStateOf(false) }
+    LaunchedEffect(resumeTick) {
+        accessibilityOn = withContext(Dispatchers.IO) {
+            isEssentialKeyServiceEnabled(context)
         }
     }
-
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            setCaptureNotif(true)
-        }
-    }
-    val notifPermissionNeeded = Build.VERSION.SDK_INT >= 33 &&
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) != PackageManager.PERMISSION_GRANTED
 
     LaunchedEffect(core) {
         if (core != null) {
@@ -240,7 +161,6 @@ fun SettingsScreen(
                 runCatching { core.pairedDevices() }.getOrDefault(emptyList())
             }
         }
-        storage = measureDeviceStorage(context)
     }
 
     val page = pageName?.let { name ->
@@ -270,43 +190,40 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                val currentValues = mapOf(
-                    SetupPage.Appearance to when (themeMode) {
-                        "light" -> "Light"
-                        "dark" -> "Dark"
-                        else -> "System"
-                    },
-                    SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
-                    SetupPage.Capture to if (accessibilityOn) "On" else "Off",
-                    // Single clean value (2026-12-31 settings cleanup):
-                    // the tape kind alone — the speakers toggle lives in
-                    // the Tape page, never compounded into the hub row.
-                    SetupPage.Tape to tapeKindDefault.label,
-                    SetupPage.Storage to (storage?.let {
-                        formatBytes(it.totalBytes)
-                    } ?: "Measuring"),
-                    SetupPage.Sync to when (peers.size) {
-                        0 -> "Not paired"
-                        1 -> "1 paired"
-                        else -> "${peers.size} paired"
-                    },
-                    SetupPage.LocalApi to if (localApiStatus.running) "On" else "Off",
-                    SetupPage.About to BuildConfig.VERSION_NAME,
-                )
-                val groups = listOf(
-                    "Preferences" to listOf(
-                        SetupPage.Appearance,
-                        SetupPage.LocalAi,
-                        SetupPage.Capture,
-                        SetupPage.Tape,
-                    ),
-                    "Device & data" to listOf(
-                        SetupPage.Storage,
-                        SetupPage.Sync,
-                        SetupPage.LocalApi,
-                        SetupPage.About,
-                    ),
-                )
+                val currentValues = remember(
+                    themeMode,
+                    autoProcess,
+                    accessibilityOn,
+                    tapeKindDefault,
+                    storage,
+                    peers.size,
+                    localApiStatus.running,
+                ) {
+                    mapOf(
+                        SetupPage.Appearance to when (themeMode) {
+                            "light" -> "Light"
+                            "dark" -> "Dark"
+                            else -> "System"
+                        },
+                        SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
+                        SetupPage.Capture to if (accessibilityOn) "On" else "Off",
+                        // Single clean value (2026-12-31 settings cleanup):
+                        // the tape kind alone — the speakers toggle lives in
+                        // the Tape page, never compounded into the hub row.
+                        SetupPage.Tape to tapeKindDefault.label,
+                        SetupPage.Storage to (storage?.let {
+                            formatBytes(it.totalBytes)
+                        } ?: "Measuring"),
+                        SetupPage.Sync to when (peers.size) {
+                            0 -> "Not paired"
+                            1 -> "1 paired"
+                            else -> "${peers.size} paired"
+                        },
+                        SetupPage.LocalApi to if (localApiStatus.running) "On" else "Off",
+                        SetupPage.About to BuildConfig.VERSION_NAME,
+                    )
+                }
+                val groups = SETTINGS_GROUPS
                 groups.forEachIndexed { groupIndex, (groupLabel, entries) ->
                     if (groupIndex > 0) {
                         Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
@@ -356,48 +273,20 @@ fun SettingsScreen(
                             appIcon = appIcon,
                             onAppIconChange = onAppIconChange,
                         )
-                        SetupPage.LocalAi -> SettingsLocalAiPage(
+                        SetupPage.LocalAi -> SettingsLocalAiPageHost(
                             controller = modelsController,
                             autoProcess = autoProcess,
                             onAutoProcessChange = { autoProcess = it },
-                            gesturePrewarm = gesturePrewarm,
-                            onGesturePrewarmChange = { gesturePrewarm = it },
-                            engineAlwaysOn = engineAlwaysOn,
-                            onEngineAlwaysOnChange = { engineAlwaysOn = it },
-                            onWarmEngine = { warmEngineNow() },
                             transport = transport,
                             onProbeLiteRtEngine = onProbeLiteRtEngine,
                             onProbeCustomEndpoint = onProbeCustomEndpoint,
                             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
                             onReleaseLiteRtDriver = onReleaseLiteRtDriver,
                         )
-                        SetupPage.Capture -> SettingsCapturePage(
+                        SetupPage.Capture -> SettingsCapturePageHost(
                             accessibilityOn = accessibilityOn,
-                            singlePressFreed = singlePressFreed,
-                            nothingPackages = nothingPackages,
-                            volumeShortcut = volumeShortcut,
-                            onVolumeShortcutChange = { volumeShortcut = it },
-                            holdToTalk = holdToTalk,
-                            onHoldToTalkChange = { holdToTalk = it },
-                            clipboardSuggest = clipboardSuggest,
-                            onClipboardSuggestChange = { enabled ->
-                                clipboardSuggest = enabled
-                                onClipboardSuggestChange(enabled)
-                            },
-                            captureNotif = captureNotif,
-                            notifPermissionNeeded = notifPermissionNeeded,
-                            onCaptureNotifChange = { setCaptureNotif(it) },
-                            onRequestCaptureNotifPermission = {
-                                notifPermissionLauncher.launch(
-                                    Manifest.permission.POST_NOTIFICATIONS,
-                                )
-                            },
-                            essentialActions = essentialActions,
-                            onEssentialActionChange = { gesture, action ->
-                                essentialActions = essentialActions + (gesture to action)
-                            },
-                            assistAction = assistAction,
-                            onAssistActionChange = { assistAction = it },
+                            resumeTick = resumeTick,
+                            onClipboardSuggestChange = onClipboardSuggestChange,
                         )
                         SetupPage.Tape -> SettingsTapePage(
                             core = core,
@@ -447,4 +336,173 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+private val SETTINGS_GROUPS = listOf(
+    "Preferences" to listOf(
+        SetupPage.Appearance,
+        SetupPage.LocalAi,
+        SetupPage.Capture,
+        SetupPage.Tape,
+    ),
+    "Device & data" to listOf(
+        SetupPage.Storage,
+        SetupPage.Sync,
+        SetupPage.LocalApi,
+        SetupPage.About,
+    ),
+)
+
+@Composable
+private fun SettingsLocalAiPageHost(
+    controller: ModelsController,
+    autoProcess: Boolean,
+    onAutoProcessChange: (Boolean) -> Unit,
+    transport: TransportHandle?,
+    onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit,
+    onProbeCustomEndpoint: ((LiteRtProbeResult) -> Unit) -> Unit,
+    onLiteRtFallbackToStable: () -> Unit,
+    onReleaseLiteRtDriver: () -> Unit,
+) {
+    val context = LocalContext.current
+    var gesturePrewarm by remember {
+        mutableStateOf(GesturePrewarm.isEnabled(context))
+    }
+    var engineAlwaysOn by remember {
+        mutableStateOf(EngineAlwaysOn.isEnabled(context))
+    }
+    val settingsScope = rememberCoroutineScope()
+
+    // Turning "always on" on warms right now (same selection + gate
+    // the processor uses), so the user feels it immediately instead
+    // of at the next app launch. Best-effort, off the main thread.
+    fun warmEngineNow() {
+        val currentTransport = transport ?: return
+        settingsScope.launch {
+            val registry = ModelRegistry(context)
+            if (!NativeCpuGate.deviceSupported()) return@launch
+            val textPath = registry.resolvedModelPath(ModelTask.TEXT) ?: ""
+            val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
+            if (textPath.isEmpty() && speechPath.isEmpty()) return@launch
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    currentTransport.warmProcessingEngine(
+                        textPath,
+                        speechPath,
+                    )
+                }
+            }
+        }
+    }
+
+    SettingsLocalAiPage(
+        controller = controller,
+        autoProcess = autoProcess,
+        onAutoProcessChange = onAutoProcessChange,
+        gesturePrewarm = gesturePrewarm,
+        onGesturePrewarmChange = { gesturePrewarm = it },
+        engineAlwaysOn = engineAlwaysOn,
+        onEngineAlwaysOnChange = { engineAlwaysOn = it },
+        onWarmEngine = { warmEngineNow() },
+        transport = transport,
+        onProbeLiteRtEngine = onProbeLiteRtEngine,
+        onProbeCustomEndpoint = onProbeCustomEndpoint,
+        onLiteRtFallbackToStable = onLiteRtFallbackToStable,
+        onReleaseLiteRtDriver = onReleaseLiteRtDriver,
+    )
+}
+
+@Composable
+private fun SettingsCapturePageHost(
+    accessibilityOn: Boolean,
+    resumeTick: Int,
+    onClipboardSuggestChange: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    var volumeShortcut by remember {
+        mutableStateOf(CaptureAccessibles.volumeShortcut(context))
+    }
+    var assistAction by remember {
+        mutableStateOf(CaptureAccessibles.assistAction(context))
+    }
+    // Configurable Essential Key gestures (ADR-0037): stored action
+    // per press pattern, edited via the picker sheet below.
+    var essentialActions by remember {
+        mutableStateOf(
+            listOf(
+                CaptureAccessibles.GESTURE_SINGLE,
+                CaptureAccessibles.GESTURE_HOLD,
+                CaptureAccessibles.GESTURE_DOUBLE,
+                CaptureAccessibles.GESTURE_TRIPLE,
+            ).associateWith { gesture ->
+                CaptureAccessibles.essentialGestureAction(context, gesture)
+            },
+        )
+    }
+    var captureNotif by remember {
+        mutableStateOf(CaptureAccessibles.notificationEnabled(context))
+    }
+    var holdToTalk by remember {
+        mutableStateOf(CaptureAccessibles.holdToTalk(context))
+    }
+    var clipboardSuggest by remember {
+        mutableStateOf(CaptureAccessibles.clipboardSuggestEnabled(context))
+    }
+    val nothingPackages = remember(resumeTick) { nothingPackageStates(context) }
+    val singlePressFreed = nothingPackages.isNotEmpty() &&
+        nothingPackages.all { !it.enabled }
+
+    fun setCaptureNotif(enabled: Boolean) {
+        captureNotif = enabled
+        CaptureAccessibles.setNotificationEnabled(context, enabled)
+        if (enabled) {
+            CaptureNotification.show(context)
+        } else {
+            CaptureNotification.cancel(context)
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            setCaptureNotif(true)
+        }
+    }
+    val notifPermissionNeeded = remember(resumeTick) {
+        Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+    }
+
+    SettingsCapturePage(
+        accessibilityOn = accessibilityOn,
+        singlePressFreed = singlePressFreed,
+        nothingPackages = nothingPackages,
+        volumeShortcut = volumeShortcut,
+        onVolumeShortcutChange = { volumeShortcut = it },
+        holdToTalk = holdToTalk,
+        onHoldToTalkChange = { holdToTalk = it },
+        clipboardSuggest = clipboardSuggest,
+        onClipboardSuggestChange = { enabled ->
+            clipboardSuggest = enabled
+            onClipboardSuggestChange(enabled)
+        },
+        captureNotif = captureNotif,
+        notifPermissionNeeded = notifPermissionNeeded,
+        onCaptureNotifChange = { setCaptureNotif(it) },
+        onRequestCaptureNotifPermission = {
+            notifPermissionLauncher.launch(
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+        },
+        essentialActions = essentialActions,
+        onEssentialActionChange = { gesture, action ->
+            essentialActions = essentialActions + (gesture to action)
+        },
+        assistAction = assistAction,
+        onAssistActionChange = { assistAction = it },
+    )
 }

@@ -1,7 +1,12 @@
 package dev.essencia.mobile.library
 
 import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.home.ProcessEngineAvailability
+import dev.essencia.mobile.home.ProcessOverride
 import dev.essencia.mobile.home.ProcessingStage
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.TapeKindPreference
 import dev.essencia.mobile.search.AskTurn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,29 +14,114 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** ADR-0020: Process shows only while needed — never for a completed
- *  capture, always while processing or not yet completed. */
+/** Inspector processing action contract: completed captures offer a
+ *  calm monochrome Reprocess split button; incomplete captures spend
+ *  the sheet's single Execute on Process. */
 class CaptureInspectorTest {
 
     @Test
-    fun completedCaptureHidesProcess() {
-        assertFalse(inspectorNeedsProcess("completed", processing = false))
-        assertFalse(inspectorNeedsProcess("COMPLETED", processing = false))
+    fun completedCaptureUsesReprocessSecondary() {
+        assertEquals(InspectorProcessMode.Reprocess, inspectorProcessMode("completed"))
+        assertEquals(InspectorProcessMode.Reprocess, inspectorProcessMode("COMPLETED"))
+        assertEquals(
+            EssenciaButtonVariant.Secondary,
+            inspectorProcessVariant(InspectorProcessMode.Reprocess),
+        )
     }
 
     @Test
-    fun unprocessedCaptureShowsProcess() {
-        assertTrue(inspectorNeedsProcess("idle", processing = false))
-        // Fallback results can be upgraded by a retry with an engine.
-        assertTrue(inspectorNeedsProcess("fallback", processing = false))
-        assertTrue(inspectorNeedsProcess("", processing = false))
+    fun incompleteCaptureUsesProcessExecute() {
+        for (status in listOf("idle", "fallback", "", "processing")) {
+            assertEquals(status, InspectorProcessMode.Process, inspectorProcessMode(status))
+        }
+        assertEquals(
+            EssenciaButtonVariant.Execute,
+            inspectorProcessVariant(InspectorProcessMode.Process),
+        )
     }
 
     @Test
-    fun processingCaptureShowsBusyProcess() {
-        assertTrue(inspectorNeedsProcess("processing", processing = true))
-        assertTrue(inspectorNeedsProcess("completed", processing = true))
-        assertTrue(inspectorNeedsProcess("idle", processing = true))
+    fun retranscribeToggleRequiresAudioAndNonBlankTranscript() {
+        assertTrue(inspectorShowsRetranscribeToggle(hasAudio = true, transcript = "Hello team"))
+        assertFalse(inspectorShowsRetranscribeToggle(hasAudio = false, transcript = "Hello team"))
+        assertFalse(inspectorShowsRetranscribeToggle(hasAudio = true, transcript = null))
+        assertFalse(inspectorShowsRetranscribeToggle(hasAudio = true, transcript = "   "))
+    }
+
+    @Test
+    fun buildProcessOverrideDropsDefaultsAndGuardsHiddenControls() {
+        assertEquals(
+            ProcessOverride(),
+            buildInspectorProcessOverride(
+                selectedEngine = InferenceEngine.LLAMA_STABLE,
+                activeEngine = InferenceEngine.LLAMA_STABLE,
+                retranscribeAudio = true,
+                showRetranscribeToggle = false,
+                isTape = false,
+                selectedTapeKind = TapeKindPreference.Lecture,
+                defaultTapeKind = TapeKindPreference.Auto,
+            ),
+        )
+        assertEquals(
+            ProcessOverride(),
+            buildInspectorProcessOverride(
+                selectedEngine = InferenceEngine.LLAMA_STABLE,
+                activeEngine = InferenceEngine.LLAMA_STABLE,
+                retranscribeAudio = false,
+                showRetranscribeToggle = true,
+                isTape = true,
+                selectedTapeKind = TapeKindPreference.Auto,
+                defaultTapeKind = TapeKindPreference.Auto,
+            ),
+        )
+        assertEquals(
+            ProcessOverride(
+                engine = InferenceEngine.CUSTOM_ENDPOINT,
+                retranscribeAudio = true,
+                tapeKindOverride = TapeKindPreference.Interview,
+            ),
+            buildInspectorProcessOverride(
+                selectedEngine = InferenceEngine.CUSTOM_ENDPOINT,
+                activeEngine = InferenceEngine.LLAMA_STABLE,
+                retranscribeAudio = true,
+                showRetranscribeToggle = true,
+                isTape = true,
+                selectedTapeKind = TapeKindPreference.Interview,
+                defaultTapeKind = TapeKindPreference.Auto,
+            ),
+        )
+    }
+
+    @Test
+    fun initialEngineSelectionPrefersReadyActiveOrFallsBackToReady() {
+        assertEquals(
+            InferenceEngine.CUSTOM_ENDPOINT,
+            initialProcessEngineSelection(
+                ProcessEngineAvailability(
+                    activeEngine = InferenceEngine.CUSTOM_ENDPOINT,
+                    llamaReady = true,
+                    customEndpointReady = true,
+                ),
+            ),
+        )
+        assertEquals(
+            InferenceEngine.LITERT_EXPERIMENTAL,
+            initialProcessEngineSelection(
+                ProcessEngineAvailability(
+                    activeEngine = InferenceEngine.LLAMA_STABLE,
+                    llamaReady = false,
+                    liteRtReady = true,
+                ),
+            ),
+        )
+        assertEquals(
+            InferenceEngine.CUSTOM_ENDPOINT,
+            initialProcessEngineSelection(
+                ProcessEngineAvailability(
+                    activeEngine = InferenceEngine.CUSTOM_ENDPOINT,
+                ),
+            ),
+        )
     }
 
     @Test

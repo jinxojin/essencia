@@ -25,7 +25,7 @@ enum class EssenciaIconPack(val label: String, val prefValue: String) {
     }
 }
 
-/** The 29 in-app UI glyphs, one per `ic_*` drawable pair
+/** The 30 in-app UI glyphs, one per `ic_*` drawable pair
  *  (`ic_<name>` Classic / `ic_<name>_dot` Dot Matrix). Names match
  *  `scripts/gen_icons.py` and the drawable file names. */
 enum class UiIcon {
@@ -58,6 +58,7 @@ enum class UiIcon {
     SharePdf,
     ShareImage,
     ShareUpload,
+    Edit,
 }
 
 val LocalEssenciaIconPack = staticCompositionLocalOf { EssenciaIconPack.Classic }
@@ -98,6 +99,7 @@ object EssenciaIcons {
         UiIcon.SharePdf to R.drawable.ic_share_pdf,
         UiIcon.ShareImage to R.drawable.ic_share_image,
         UiIcon.ShareUpload to R.drawable.ic_share_upload,
+        UiIcon.Edit to R.drawable.ic_edit,
     )
 
     private val dotMatrix: Map<UiIcon, Int> = mapOf(
@@ -130,6 +132,7 @@ object EssenciaIcons {
         UiIcon.SharePdf to R.drawable.ic_share_pdf_dot,
         UiIcon.ShareImage to R.drawable.ic_share_image_dot,
         UiIcon.ShareUpload to R.drawable.ic_share_upload_dot,
+        UiIcon.Edit to R.drawable.ic_edit_dot,
     )
 
     /** Inactive (unselected) dock twins (2026-12-24 dock-pair handout):
@@ -152,7 +155,7 @@ object EssenciaIcons {
 
     /** Pure routing: the drawable id for [icon] in [pack]. [selected]
       *  picks the filled/bold active glyph (default — every non-dock call
-      *  site and the 29-icon contact sheet stay untouched) or the hollow
+      *  site and the 30-icon contact sheet stay untouched) or the hollow
       *  inactive twin for the 4 dock destinations. */
     @DrawableRes
     fun resource(pack: EssenciaIconPack, icon: UiIcon, selected: Boolean = true): Int = when (pack) {

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Generate the 33 Dot Matrix (11x11) icon drawables for the app UI.
+"""Generate the 34 Dot Matrix (11x11) icon drawables for the app UI.
 
-29 glyphs + 4 inactive dock variants (the active/inactive pairs for
+30 glyphs + 4 inactive dock variants (the active/inactive pairs for
 For You, Library, Search, and Settings share one 11x11 footprint).
 
 Every ic_*_dot.xml shares one geometry spec so the pack reads as one
 family: 24x24 viewport, live box 2.0..22.0, cell pitch 20/11, dot
 radius 0.73 (about 0.40 of the pitch, so neighbors keep a crisp gap).
-The 11 core grids (dock + settings) are canonical; the 18 action and
+The 11 core grids (dock + settings) are canonical; the 19 action and
 media grids are authored on the same canvas.
 
 Usage:
-    python3 scripts/gen_icons.py             # write the 33 drawables
+    python3 scripts/gen_icons.py             # write the 34 drawables
     python3 scripts/gen_icons.py --check     # exit 0 iff files are current
     python3 scripts/gen_icons.py --preview   # print the grids as ASCII
 """
@@ -466,6 +466,19 @@ GRIDS: dict[str, list[str]] = {
         ".#.......#.",
         ".#########.",
         "...........",
+        "...........",
+    ],
+    "edit": [
+        "...........",
+        ".......#...",
+        "......#.#..",
+        ".....#.#.#.",
+        "....#...#..",
+        "...#...#...",
+        "..#...#....",
+        ".#...#.....",
+        ".#..#......",
+        ".###.......",
         "...........",
     ],
 }

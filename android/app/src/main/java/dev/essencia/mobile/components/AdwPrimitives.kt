@@ -14,16 +14,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
@@ -710,7 +713,140 @@ fun AdwButton(
     }
 }
 
-/** Quiet 40.dp rounded-8.dp icon button for header bars and inline copy actions. */
+/** Rounded-rectangle 10.dp split action button with main tap segment and chevron options trigger. */
+@Composable
+fun AdwSplitButton(
+    label: String,
+    onClick: () -> Unit,
+    onOptionsClick: () -> Unit,
+    optionsContentDescription: String,
+    modifier: Modifier = Modifier,
+    variant: EssenciaButtonVariant = EssenciaButtonVariant.Secondary,
+    enabled: Boolean = true,
+) {
+    val colors = EssenciaTheme.colors
+    val haptics = rememberEssenciaHaptics()
+    val mainHaptic = when (variant) {
+        EssenciaButtonVariant.Execute -> EssenciaHaptic.Confirm
+        EssenciaButtonVariant.Destructive -> EssenciaHaptic.Reject
+        EssenciaButtonVariant.Primary,
+        EssenciaButtonVariant.Secondary,
+        EssenciaButtonVariant.Ghost,
+        -> EssenciaHaptic.Tap
+    }
+    val containerColor = if (!enabled) {
+        if (variant == EssenciaButtonVariant.Ghost || variant == EssenciaButtonVariant.Destructive) {
+            Color.Transparent
+        } else {
+            colors.surfaceRaised
+        }
+    } else {
+        when (variant) {
+            EssenciaButtonVariant.Execute -> colors.essentialYellow
+            EssenciaButtonVariant.Primary -> colors.highlightFill
+            EssenciaButtonVariant.Secondary -> colors.surfaceRaised
+            EssenciaButtonVariant.Ghost,
+            EssenciaButtonVariant.Destructive,
+            -> Color.Transparent
+        }
+    }
+    val contentColor = if (!enabled) {
+        colors.textMuted
+    } else {
+        when (variant) {
+            EssenciaButtonVariant.Execute -> colors.essentialYellowInk
+            EssenciaButtonVariant.Primary -> colors.highlightInk
+            EssenciaButtonVariant.Secondary,
+            EssenciaButtonVariant.Ghost,
+            -> colors.textPrimary
+            EssenciaButtonVariant.Destructive -> colors.error
+        }
+    }
+    val borderColor = when {
+        variant == EssenciaButtonVariant.Secondary -> colors.dividerStrong
+        variant == EssenciaButtonVariant.Destructive -> colors.error
+        else -> null
+    }
+    val dividerColor = if (!enabled) {
+        colors.dividerStrong
+    } else {
+        when (variant) {
+            EssenciaButtonVariant.Execute -> colors.essentialYellowInk.copy(alpha = 0.24f)
+            EssenciaButtonVariant.Primary -> colors.highlightInk.copy(alpha = 0.24f)
+            EssenciaButtonVariant.Secondary,
+            EssenciaButtonVariant.Ghost,
+            -> colors.dividerStrong
+            EssenciaButtonVariant.Destructive -> colors.error.copy(alpha = 0.32f)
+        }
+    }
+    val shape = RoundedCornerShape(ADW_BUTTON_RADIUS)
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .height(IntrinsicSize.Min)
+            .clip(shape)
+            .background(containerColor, shape)
+            .let { base ->
+                if (borderColor != null) base.border(1.dp, borderColor, shape) else base
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f, fill = true)
+                .fillMaxHeight()
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = {
+                        haptics.perform(mainHaptic)
+                        onClick()
+                    },
+                )
+                .padding(horizontal = EssenciaSpacing.md),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                color = contentColor,
+                fontSize = EssenciaTypeSizes.small,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(dividerColor),
+        )
+        Box(
+            modifier = Modifier
+                .widthIn(min = 44.dp)
+                .fillMaxHeight()
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = {
+                        haptics.perform(EssenciaHaptic.Tap)
+                        onOptionsClick()
+                    },
+                )
+                .semantics { contentDescription = optionsContentDescription },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = EssenciaIcons.painter(UiIcon.ChevronDown),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** Quiet rounded-8.dp icon button for header bars and inline actions (40.dp default). */
 @Composable
 fun AdwIconButton(
     icon: UiIcon,
@@ -718,12 +854,13 @@ fun AdwIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    size: Dp = 40.dp,
 ) {
     val colors = EssenciaTheme.colors
     val shape = RoundedCornerShape(ADW_CONTROL_RADIUS)
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(size)
             .clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },

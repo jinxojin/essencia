@@ -74,10 +74,12 @@ import dev.essencia.mobile.components.ADW_CONTROL_RADIUS
 import dev.essencia.mobile.components.ADW_INNER_RADIUS
 import dev.essencia.mobile.components.ADW_ROW_PAD_H
 import dev.essencia.mobile.components.ADW_ROW_PAD_V
+import dev.essencia.mobile.components.AdwActionRow
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwIconButton
 import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwSplitButton
 import dev.essencia.mobile.components.AskDockActionButton
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -88,8 +90,10 @@ import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaProcessingCard
+import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSegmentedCapsule
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.components.EssenciaTextField
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -106,9 +110,13 @@ import dev.essencia.mobile.capture.bodyWithoutMarkerLines
 import dev.essencia.mobile.capture.encodeEmbeddingBytes
 import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.capture.parseTimestampMarkers
+import dev.essencia.mobile.home.ProcessEngineAvailability
+import dev.essencia.mobile.home.ProcessOverride
 import dev.essencia.mobile.home.ProcessingStage
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.TapeKindPreference
 import dev.essencia.mobile.models.resolveSpeakerModelPaths
 import dev.essencia.mobile.search.AskAnswerActions
 import dev.essencia.mobile.search.AskChatTurn
@@ -142,30 +150,72 @@ import kotlinx.coroutines.withContext
  * summary, voice player (below summary), body or transcript,
  * extracted links, tags (tap = search), linked tasks (toggle /
  * delete — ADR-0086), manual
- * collection pills, derived smart-collection rows, the Process
- * Execute (when needed), and Share/Edit/Trash as three regular
- * side-by-side buttons. Inline title/body editing mirrors
- * desktop `StartEditCapture` (Save = Primary, Cancel = Ghost;
- * blank title keeps the stored one via `set_capture_text`). No
- * section headers for the meta/body blocks, no HLC id line, and
- * no standing AI-status chip (ADR-0020). Process is the sheet's
- * single Execute (AI-proceed), shown only while needed (see
- * [inspectorNeedsProcess]). Voice memos with a locally playable
- * file get the inline player (see [VoiceMemoPlayer]). Auto-hidden
- * screenshots show the "Screenshot hidden · Restore image" pill
- * (non-destructive discard, 2026-12-18). Opened from
- * Library, Search, and For You rows.
+ * collection pills, derived smart-collection rows, and the bottom
+ * action bar: a leading Process / Reprocess split button beside
+ * compact Edit, Share, and Move to Trash icon buttons. Inline
+ * title/body editing mirrors desktop `StartEditCapture` (Save =
+ * Primary, Cancel = Secondary; blank title keeps the stored one via
+ * `set_capture_text`). No section headers for the meta/body blocks,
+ * no HLC id line, and no standing AI-status chip (ADR-0020).
+ * Incomplete captures spend the sheet's single Execute on Process;
+ * completed captures demote to Secondary Reprocess (see
+ * [inspectorProcessMode] and [inspectorProcessVariant]). Voice memos
+ * with a locally playable file get the inline player (see
+ * [VoiceMemoPlayer]). Auto-hidden screenshots show the
+ * "Screenshot hidden · Restore image" pill (non-destructive discard,
+ * 2026-12-18). Opened from Library, Search, and For You rows.
  */
 
-/**
- * Process-button visibility (ADR-0020): needed while this capture is
- * processing (busy label) or has not completed yet (`idle` — never
- * run, e.g. manual mode; `fallback` — deterministic-only result a
- * retry with an installed engine can upgrade). A `completed` capture
- * needs nothing, so the button is hidden rather than decorative.
- */
-internal fun inspectorNeedsProcess(aiStatus: String, processing: Boolean): Boolean =
-    processing || !aiStatus.equals("completed", ignoreCase = true)
+internal enum class InspectorProcessMode {
+    Process,
+    Reprocess,
+}
+
+internal fun inspectorProcessMode(aiStatus: String): InspectorProcessMode =
+    if (aiStatus.equals("completed", ignoreCase = true)) {
+        InspectorProcessMode.Reprocess
+    } else {
+        InspectorProcessMode.Process
+    }
+
+internal fun inspectorProcessVariant(mode: InspectorProcessMode): EssenciaButtonVariant =
+    when (mode) {
+        InspectorProcessMode.Process -> EssenciaButtonVariant.Execute
+        InspectorProcessMode.Reprocess -> EssenciaButtonVariant.Secondary
+    }
+
+internal fun inspectorShowsRetranscribeToggle(hasAudio: Boolean, transcript: String?): Boolean =
+    hasAudio && !transcript.isNullOrBlank()
+
+internal fun inspectorEngineDisplayLabel(engine: InferenceEngine): String = when (engine) {
+    InferenceEngine.LLAMA_STABLE -> "llama.cpp (Stable)"
+    InferenceEngine.LITERT_EXPERIMENTAL -> "LiteRT-LM"
+    InferenceEngine.CUSTOM_ENDPOINT -> "Custom endpoint"
+}
+
+internal fun initialProcessEngineSelection(
+    engineAvailability: ProcessEngineAvailability,
+): InferenceEngine =
+    if (engineAvailability.isReady(engineAvailability.activeEngine)) {
+        engineAvailability.activeEngine
+    } else {
+        InferenceEngine.entries.firstOrNull { engineAvailability.isReady(it) }
+            ?: engineAvailability.activeEngine
+    }
+
+internal fun buildInspectorProcessOverride(
+    selectedEngine: InferenceEngine,
+    activeEngine: InferenceEngine,
+    retranscribeAudio: Boolean,
+    showRetranscribeToggle: Boolean,
+    isTape: Boolean,
+    selectedTapeKind: TapeKindPreference,
+    defaultTapeKind: TapeKindPreference,
+): ProcessOverride = ProcessOverride(
+    engine = selectedEngine.takeIf { it != activeEngine },
+    retranscribeAudio = showRetranscribeToggle && retranscribeAudio,
+    tapeKindOverride = selectedTapeKind.takeIf { isTape && it != defaultTapeKind },
+)
 
 /**
  * Restore-pill visibility (non-destructive auto-discard, 2026-12-18):
@@ -513,6 +563,8 @@ fun CaptureInspectorSheet(
     discardedImageFile: File? = null,
     onRestoreDiscardedImage: (() -> Unit)? = null,
     onProcess: () -> Unit,
+    onProcessWithOverride: ((ProcessOverride) -> Unit)? = null,
+    engineAvailability: ProcessEngineAvailability = ProcessEngineAvailability(),
     // Inspector Stop (2027-01-01 telemetry strip): while this capture
     // is queued or processing, the telemetry strip card carries a calm
     // monochrome Stop (the sheet's one Execute stays spent at rest);
@@ -629,6 +681,14 @@ fun CaptureInspectorSheet(
     // first — never a one-tap cross-device delete.
     var pendingDeleteTask by remember(note.id) { mutableStateOf<TaskFfi?>(null) }
     var showShare by remember(note.id) { mutableStateOf(false) }
+    var showProcessOptions by remember(note.id) { mutableStateOf(false) }
+    var selectedEngine by remember(note.id, engineAvailability.activeEngine) {
+        mutableStateOf(initialProcessEngineSelection(engineAvailability))
+    }
+    var retranscribeAudio by remember(note.id) { mutableStateOf(false) }
+    var selectedTapeKind by remember(note.id, engineAvailability.defaultTapeKind) {
+        mutableStateOf(engineAvailability.defaultTapeKind)
+    }
     // Linked task whose due-date/time editor sheet is open (null = closed).
     var dueEditTask by remember(note.id) { mutableStateOf<TaskFfi?>(null) }
     // Meeting marker seek (ADR-0111 Phase 1): tapping a `[MM:SS]` row
@@ -719,12 +779,19 @@ fun CaptureInspectorSheet(
     // Transcript gate for the body sections and the Option A tab bar
     // (hoisted 2026-12-30: the pinned tab bar needs it before the body).
     val transcript = liveTranscript?.takeIf { it.isNotBlank() }
+    val isTape = isTapeCapture(note.kind, note.tags)
+    val hasAudio = audioFile != null
+    val processMode = inspectorProcessMode(note.aiStatus)
+    val showRetranscribeToggle = inspectorShowsRetranscribeToggle(
+        hasAudio = hasAudio,
+        transcript = transcript,
+    )
     // Option A tab bar (2026-12-30 Pass 1 handout): Tape captures with
     // spoken content get the pinned Overview | Ask bar; it hides while
     // editing or in trash, and the body falls back to Overview whenever
     // the bar is hidden. The controller stays scoped to note.id, so tab
     // switching never drops the Ask session.
-    val showAskTab = isTapeCapture(note.kind, note.tags) &&
+    val showAskTab = isTape &&
         (tapeSegments.isNotEmpty() || !transcript.isNullOrBlank()) &&
         tapeAskController != null
     // One guard for the pill bar and the Ask body (2026-12-30 follow-up):
@@ -1967,47 +2034,10 @@ fun CaptureInspectorSheet(
                         }
                     }
                     Spacer(modifier = Modifier.height(sectionGap()))
-                    // Process slot (2027-01-01 telemetry strip parity,
-                    // desktop `processing_telemetry_card`): while this
-                    // capture is queued or processing, the telemetry
-                    // strip card carries the stage label, the honest
-                    // hairline, and the calm monochrome Stop; at rest the
-                    // sheet's single full-width Process Execute renders
-                    // as before (full-width per maintainer request,
-                    // 2026-12-14). Hidden while editing, for trashed
-                    // captures, and once processing has completed.
-                    if (!editing && !trashed &&
-                        inspectorNeedsProcess(note.aiStatus, processing || queued)
-                    ) {
-                        if (processing || queued) {
-                            val display = inspectorProcessingDisplay(
-                                processing = processing,
-                                queued = queued,
-                                stage = processingStage,
-                            )
-                            EssenciaProcessingCard(
-                                label = display.label,
-                                counter = display.counter,
-                                progress = display.progress,
-                                active = processing,
-                                onStop = stopProcessing,
-                            )
-                        } else {
-                            AdwButton(
-                                label = "Process",
-                                modifier = Modifier.fillMaxWidth(),
-                                variant = EssenciaButtonVariant.Execute,
-                                enabled = processEnabled,
-                                onClick = onProcess,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                    }
                     // Root button-pair rule (2026-12-14): spacedBy(md)
-                    // between whichever conditional actions render.
+                    // between equal-weight modal pairs.
                     if (editing) {
-                        // Equal-weight pair (2026-12-14), same footprint as
-                        // the Share/Edit/Trash row: Cancel/Save each take
+                        // Equal-weight pair (2026-12-14): Cancel/Save each take
                         // half the sheet width across the md button-pair gap.
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2064,46 +2094,28 @@ fun CaptureInspectorSheet(
                             }
                         }
                     } else {
-                        // Share / Edit / Trash side-by-side as regular
-                        // buttons (2026-12-14, maintainer request — replaces
-                        // the first cut's bespoke segmented component): three
-                        // equal-weight Secondary AdwButtons (enclosed
-                        // raised pills) separated by the root button-pair
-                        // gap (md). Edit/Trash appear only when their
-                        // callbacks exist; Share is hidden while editing
-                        // (this branch) and for trashed captures (above).
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(
-                                EssenciaSpacing.md,
-                            ),
-                        ) {
-                            AdwButton(
-                                label = "Share",
-                                modifier = Modifier.weight(1f),
-                                variant = EssenciaButtonVariant.Secondary,
-                                enabled = !processing,
-                                onClick = { showShare = true },
-                            )
-                            if (onSaveEdit != null) {
-                                AdwButton(
-                                    label = "Edit",
-                                    modifier = Modifier.weight(1f),
-                                    variant = EssenciaButtonVariant.Secondary,
-                                    enabled = !processing,
-                                    onClick = { editing = true },
-                                )
-                            }
-                            if (onTrash != null) {
-                                AdwButton(
-                                    label = "Trash",
-                                    modifier = Modifier.weight(1f),
-                                    variant = EssenciaButtonVariant.Secondary,
-                                    enabled = !processing,
-                                    onClick = onTrash,
-                                )
-                            }
-                        }
+                        CaptureInspectorActionBar(
+                            mode = processMode,
+                            processing = processing,
+                            queued = queued,
+                            processEnabled = processEnabled,
+                            processingStage = processingStage,
+                            onProcess = onProcess,
+                            onOpenProcessOptions = {
+                                selectedEngine = initialProcessEngineSelection(engineAvailability)
+                                retranscribeAudio = false
+                                selectedTapeKind = engineAvailability.defaultTapeKind
+                                showProcessOptions = true
+                            },
+                            stopProcessing = stopProcessing,
+                            onShare = { showShare = true },
+                            onEdit = if (onSaveEdit != null) {
+                                { editing = true }
+                            } else {
+                                null
+                            },
+                            onTrash = onTrash,
+                        )
                     }
                 }
             }
@@ -2181,6 +2193,133 @@ fun CaptureInspectorSheet(
                         onClick = {
                             pendingDeleteTask = null
                             onDeleteTask(target)
+                        },
+                    )
+                }
+            }
+        }
+        if (showProcessOptions && !editing && !trashed && !processing && !queued) {
+            val actionLabel = if (processMode == InspectorProcessMode.Reprocess) {
+                "Reprocess"
+            } else {
+                "Process"
+            }
+            val actionVariant = if (processMode == InspectorProcessMode.Reprocess) {
+                EssenciaButtonVariant.Primary
+            } else {
+                EssenciaButtonVariant.Execute
+            }
+            EssenciaModalSheet(onDismiss = { showProcessOptions = false }) {
+                Text(
+                    text = "Processing options",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    text = "Applies to this run only.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                EssenciaSectionLabel("ENGINE")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwBoxedList {
+                    InferenceEngine.entries.forEachIndexed { index, engine ->
+                        if (index > 0) {
+                            EssenciaDivider()
+                        }
+                        val ready = engineAvailability.isReady(engine)
+                        AdwActionRow(
+                            title = inspectorEngineDisplayLabel(engine),
+                            subtitle = engineAvailability.summary(engine),
+                            enabled = ready,
+                            onClick = { selectedEngine = engine },
+                            trailing = if (ready && selectedEngine == engine) {
+                                {
+                                    Icon(
+                                        painter = EssenciaIcons.painter(UiIcon.Check),
+                                        contentDescription = "Selected",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+                if (showRetranscribeToggle) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    AdwBoxedList {
+                        AdwActionRow(
+                            title = "Re-transcribe audio",
+                            subtitle = "Run speech and speaker detection again.",
+                            onClick = { retranscribeAudio = !retranscribeAudio },
+                            trailing = {
+                                EssenciaSwitch(
+                                    checked = retranscribeAudio,
+                                    onCheckedChange = { retranscribeAudio = it },
+                                    contentDescription = "Re-transcribe audio",
+                                )
+                            },
+                        )
+                    }
+                }
+                if (isTape) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaSectionLabel("TAPE TYPE")
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    CompositionLocalProvider(
+                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            TapeKindPreference.entries.forEach { option ->
+                                EssenciaPill(
+                                    label = option.label,
+                                    selected = option == selectedTapeKind,
+                                    onClick = { selectedTapeKind = option },
+                                    compact = true,
+                                    onSheet = true,
+                                    tightHeight = true,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                ) {
+                    AdwButton(
+                        label = "Cancel",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { showProcessOptions = false },
+                    )
+                    AdwButton(
+                        label = actionLabel,
+                        modifier = Modifier.weight(1f),
+                        variant = actionVariant,
+                        enabled = processEnabled && engineAvailability.isReady(selectedEngine),
+                        onClick = {
+                            val override = buildInspectorProcessOverride(
+                                selectedEngine = selectedEngine,
+                                activeEngine = engineAvailability.activeEngine,
+                                retranscribeAudio = retranscribeAudio,
+                                showRetranscribeToggle = showRetranscribeToggle,
+                                isTape = isTape,
+                                selectedTapeKind = selectedTapeKind,
+                                defaultTapeKind = engineAvailability.defaultTapeKind,
+                            )
+                            showProcessOptions = false
+                            onProcessWithOverride?.invoke(override) ?: onProcess()
                         },
                     )
                 }
@@ -2372,6 +2511,79 @@ private data class TapeSpeakerCluster(
     val label: String,
     val profileId: String?,
 )
+
+@Composable
+internal fun CaptureInspectorActionBar(
+    mode: InspectorProcessMode,
+    processing: Boolean,
+    queued: Boolean,
+    processEnabled: Boolean,
+    processingStage: ProcessingStage?,
+    onProcess: () -> Unit,
+    onOpenProcessOptions: () -> Unit,
+    stopProcessing: (() -> Unit)?,
+    onShare: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onTrash: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (processing || queued) {
+        val display = inspectorProcessingDisplay(
+            processing = processing,
+            queued = queued,
+            stage = processingStage,
+        )
+        EssenciaProcessingCard(
+            label = display.label,
+            counter = display.counter,
+            progress = display.progress,
+            active = processing,
+            onStop = stopProcessing,
+            modifier = modifier,
+        )
+        return
+    }
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+    ) {
+        AdwSplitButton(
+            label = if (mode == InspectorProcessMode.Reprocess) "Reprocess" else "Process",
+            onClick = onProcess,
+            onOptionsClick = onOpenProcessOptions,
+            optionsContentDescription = "Processing options",
+            variant = inspectorProcessVariant(mode),
+            enabled = processEnabled,
+            modifier = Modifier.weight(1f),
+        )
+        if (onEdit != null) {
+            AdwIconButton(
+                icon = UiIcon.Edit,
+                contentDescription = "Edit capture",
+                size = 48.dp,
+                enabled = !processing,
+                onClick = onEdit,
+            )
+        }
+        AdwIconButton(
+            icon = UiIcon.ShareUpload,
+            contentDescription = "Share capture",
+            size = 48.dp,
+            enabled = !processing,
+            onClick = onShare,
+        )
+        if (onTrash != null) {
+            AdwIconButton(
+                icon = UiIcon.Delete,
+                contentDescription = "Move to Trash",
+                size = 48.dp,
+                enabled = !processing,
+                onClick = onTrash,
+            )
+        }
+    }
+}
 
 /** Option A inspector body tabs (2026-12-30 Pass 1 handout): Overview
  *  is the default and the fallback whenever the tab bar is hidden

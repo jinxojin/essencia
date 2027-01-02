@@ -1597,6 +1597,81 @@ fn tape_spoken_words_after_marker_still_run_map_reduce() {
 }
 
 #[test]
+fn speaker_labeled_non_speech_gate_handles_timestamps_and_labels() {
+    assert!(is_non_speech_transcript(
+        "[00:00] Speaker 1: [Music]\n[00:12] Speaker 2: [Coughing]"
+    ));
+    assert!(is_non_speech_transcript(
+        "[00:00] Speaker 1: [Music]\n\n[00:12] Speaker 2: [Coughing]\n"
+    ));
+    assert!(is_non_speech_transcript("[1:02:03] Alice: [BLANK_AUDIO]"));
+    assert!(is_non_speech_transcript(
+        "[00:00] Speaker 1: [Music] [Coughing]"
+    ));
+    assert!(!is_non_speech_transcript(
+        "[00:00] Speaker 1: [Music] Let's start the meeting."
+    ));
+    assert!(!is_non_speech_transcript("Note: [draft]"));
+    assert!(!is_non_speech_transcript("   \n  "));
+    assert!(!is_non_speech_transcript("[00:00]"));
+    assert!(!is_non_speech_transcript("[00:00] Speaker 1:"));
+    assert!(!is_non_speech_transcript("[00:00]Speaker 1: [Music]"));
+    assert!(!is_non_speech_transcript("[00:00] Speaker 1: [a [b]]"));
+    assert!(!is_non_speech_transcript("[00:00] Speaker 1: [a [b]"));
+    assert!(!is_non_speech_transcript("[00:00] Speaker 1: [unclosed"));
+}
+
+#[test]
+fn tape_speaker_labeled_non_speech_falls_back_without_llm() {
+    let _stage2_guard = lock_stage2_test();
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(vec![]);
+        backend.transcript =
+            Some("[00:00] Speaker 1: [Music]\n[00:12] Speaker 2: [Coughing]".to_owned());
+        let mut observer = RecordingObserver::new();
+        let out = process_capture_with_hooks(
+            &meeting_input(""),
+            &mut backend,
+            fixed_now(),
+            &mut observer,
+        );
+        assert_eq!(backend.events, vec!["transcribe".to_owned()]);
+        assert!(backend.system_prompts.is_empty());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        assert_eq!(out.transcript, None);
+        assert_eq!(out.tags, vec!["tape".to_owned()]);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.transcribe_error.as_deref() == Some("no_speech")
+            && telemetry.stage2_attempts == 0
+            && telemetry.tape_kind.is_none()
+        {
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
+}
+
+#[test]
+fn tape_speaker_labeled_speech_after_marker_runs_map_reduce() {
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok(REDUCE_REPLY.to_owned()),
+    ]);
+    backend.transcript = Some("[00:00] Speaker 1: [Music] Let's start the meeting.".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(
+        backend.system_prompts.first().map(String::as_str),
+        Some(crate::prompt::TAPE_CLASSIFY_PROMPT)
+    );
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert_eq!(out.title, "Phase 1 planning");
+    assert!(out.transcript.is_some());
+}
+
+#[test]
 fn reduce_parse_failure_retries_once_with_grammar() {
     // Reduce is the one call whose parse failure sinks the run, so an
     // unparseable first reply earns exactly one grammar-enforced retry.

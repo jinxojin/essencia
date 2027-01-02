@@ -147,15 +147,16 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 ## 3. Controls (`components/Controls.kt`)
 
-- **`AdwButton(label, variant, onClick, enabled, icon?)`** — `10.dp`
-  rounded rect (`ADW_CONTROL_RADIUS`), minimum `48.dp` touch target
-  (`EssenciaButton` is retired outside the pill composer overlay and
-  enforced by `ArchitectureRulesTest`):
+- **`AdwButton(label, onClick, modifier, variant, enabled)`** — `10.dp`
+  rounded rect (`ADW_BUTTON_RADIUS`), minimum `44.dp` height (`48.dp` touch
+  target on standalone/bar controls; `EssenciaButton` is retired outside
+  the pill composer overlay and enforced by `ArchitectureRulesTest`):
   - `Execute` — Essential Yellow fill + `#111111` ink (**max 1 per screen/sheet**).
-    One slot may change job, never double up: the Capture Inspector's single
-    Execute is `Process` at rest, `Processing…` while busy, and
-    `Stop processing` while that capture is queued or processing
-    (2026-12-27) — same footprint, so the swap never shifts the sheet.
+    The Capture Inspector spends its single Execute on incomplete/fallback
+    `Process` (left segment of `AdwSplitButton`); completed captures switch
+    to calm monochrome `Secondary` `Reprocess` (never Execute Yellow). While
+    queued or processing, `EssenciaProcessingCard` replaces the action row
+    with one calm monochrome **Stop**.
   - `Primary` — Highlight fill (`highlightFill` / `highlightInk`, ADR-0071):
     Essential Yellow in Light, light fill in Dark/ExtraDark (ADR-0074).
   - `Secondary` — `surfaceRaised` fill + `1.dp` `dividerStrong` hairline.
@@ -188,6 +189,24 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
     children inside `AnimatedVisibility` must be wrapped in a `Column`:
     bare children overlap and any `Spacer` between them measures nothing
     (updater bug, 2026-12-14).
+- **`AdwSplitButton(label, onClick, onOptionsClick, optionsContentDescription, modifier, variant, enabled)`** —
+  `10.dp` rounded split control (`48.dp` minimum height, flat monochrome
+  `1.dp` `dividerStrong` border on `Secondary`, Essential Yellow fill on
+  `Execute`, `highlightFill` on `Primary`, zero shadows/gradients). The
+  weighted main segment triggers the default action; a `1.dp` vertical
+  hairline separates the trailing `>= 44.dp` chevron segment
+  (`UiIcon.ChevronDown`, TalkBack `optionsContentDescription`). Used by the
+  Capture Inspector action bar (`[ Process | ▾ ]` / `[ Reprocess | ▾ ]`)
+  alongside compact `48.dp` `AdwIconButton`s (`UiIcon.Edit`,
+  `UiIcon.ShareUpload`, trailing monochrome `UiIcon.Delete`). Tapping `▾`
+  opens the one-time **Processing options** `EssenciaModalSheet`
+  (engine override, conditional **Re-transcribe audio** switch, conditional
+  **Tape type** pills; never mutates `Settings > Local Models` defaults).
+- **`AdwIconButton(icon, contentDescription, onClick, modifier, enabled, size = 40.dp)`** —
+  Quiet rounded `8.dp` icon button rendering a pack-aware `UiIcon` via
+  `EssenciaIcons.painter(icon)` (`18.dp` glyph tinted `textSecondary` /
+  `textMuted`). Callers pass `size = 48.dp` on primary action bars (Capture
+  Inspector).
 - **`EssenciaIconButton(iconRes, contentDescription, onClick, tint?)`** —
   `48.dp × 48.dp` touch target rendering a bundled monochrome vector drawable
   (`24.dp` icon, `1.75.dp` rounded stroke).
