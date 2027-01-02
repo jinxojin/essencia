@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.toArgb
 import dev.essencia.mobile.theme.EssenciaColorPalette
 import dev.essencia.mobile.theme.UiIcon
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_core.TaskFfi
 import java.io.File
 import java.time.LocalDateTime
@@ -28,6 +29,8 @@ internal enum class ShareFormat(
         // text/plain maximizes chooser reach for a .md payload.
         "text/plain",
     ),
+    SRT("SRT", UiIcon.ShareMarkdown, "srt", "text/plain"),
+    PLAIN_TEXT("Text", UiIcon.Copy, "txt", "text/plain"),
 }
 
 internal enum class ImageShareStyle(val label: String) {
@@ -448,3 +451,168 @@ internal fun fallbackMarkdown(note: CaptureFfi, tasks: List<TaskFfi>): String =
             }
         }
     }
+
+/** Format [ms] as an SRT timestamp: `HH:MM:SS,mmm` (comma millisecond separator). */
+internal fun formatSrtTimestamp(ms: Long): String {
+    val clamped = ms.coerceAtLeast(0L)
+    val totalSeconds = clamped / 1000L
+    val millis = clamped % 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return "%02d:%02d:%02d,%03d".format(Locale.ROOT, hours, minutes, seconds, millis)
+}
+
+/** Parse a `MM:SS` or `H:MM:SS` duration label into milliseconds, or `null`. */
+internal fun parseDurationLabelToMs(label: String?): Long? {
+    val raw = label?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val parts = raw.split(':')
+    return when (parts.size) {
+        2 -> {
+            val m = parts[0].toLongOrNull() ?: return null
+            val s = parts[1].toLongOrNull() ?: return null
+            if (m < 0 || s !in 0..59) return null
+            (m * 60L + s) * 1000L
+        }
+        3 -> {
+            val h = parts[0].toLongOrNull() ?: return null
+            val m = parts[1].toLongOrNull() ?: return null
+            val s = parts[2].toLongOrNull() ?: return null
+            if (h < 0 || m !in 0..59 || s !in 0..59) return null
+            (h * 3600L + m * 60L + s) * 1000L
+        }
+        else -> null
+    }
+}
+
+private data class RawSrtCue(
+    val startMs: Long,
+    val endMs: Long?,
+    val text: String,
+)
+
+/**
+ * Build an SRT subtitle file string for a capture.
+ * - Primary source: non-blank [tapeSegments] sorted by `(startMs, seq)`.
+ *   Prefixes `"$speakerLabel: $text"` when `speakerLabel` is non-blank.
+ * - Fallback source: [parseTranscriptTurns] over [transcript]. Final cue
+ *   ends at [durationMs] if strictly greater than its start, else `start + 5_000L`.
+ * - Enforces strictly monotonic non-overlapping cues (`start >= prevEnd`,
+ *   `end > start`, and `end <= nextStart` when a later cue starts later).
+ * - Returns `null` when zero cues exist.
+ */
+internal fun buildCaptureSrt(
+    transcript: String?,
+    tapeSegments: List<TapeSegmentFfi>,
+    durationMs: Long?,
+): String? {
+    val segmentCues = tapeSegments
+        .filter { it.text.isNotBlank() }
+        .sortedWith(compareBy({ it.startMs }, { it.seq }))
+        .map { seg ->
+            val cleanText = seg.text.trim()
+            val label = seg.speakerLabel.trim()
+            val body = if (label.isNotEmpty()) "$label: $cleanText" else cleanText
+            val start = seg.startMs.toLong().coerceAtLeast(0L)
+            val end = seg.endMs.toLong().takeIf { it > start }
+            RawSrtCue(startMs = start, endMs = end, text = body)
+        }
+
+    val rawCues = if (segmentCues.isNotEmpty()) {
+        segmentCues
+    } else {
+        val turns = transcript?.let(::parseTranscriptTurns).orEmpty()
+        turns.mapNotNull { turn ->
+            val cleanText = turn.text.trim()
+            if (cleanText.isEmpty()) return@mapNotNull null
+            val body = if (!turn.speaker.isNullOrBlank()) {
+                "${turn.speaker.trim()}: $cleanText"
+            } else {
+                cleanText
+            }
+            RawSrtCue(startMs = turn.timestampMs.coerceAtLeast(0L), endMs = turn.endMs, text = body)
+        }
+    }
+
+    if (rawCues.isEmpty()) return null
+
+    val out = StringBuilder()
+    var prevEnd = 0L
+    rawCues.forEachIndexed { index, cue ->
+        val start = maxOf(cue.startMs, prevEnd)
+        val fallbackEnd = if (durationMs != null && durationMs > start) {
+            durationMs
+        } else {
+            start + 5_000L
+        }
+        var end = cue.endMs?.takeIf { it > start } ?: fallbackEnd
+        val nextStart = rawCues.getOrNull(index + 1)?.startMs
+        if (nextStart != null && nextStart > start && end > nextStart) {
+            end = nextStart
+        }
+        if (end <= start) {
+            end = start + 1_000L
+        }
+        if (index > 0) out.append('\n')
+        out.append(index + 1).append('\n')
+        out.append(formatSrtTimestamp(start))
+            .append(" --> ")
+            .append(formatSrtTimestamp(end))
+            .append('\n')
+        out.append(cue.text).append('\n')
+        prevEnd = end
+    }
+    return out.toString()
+}
+
+/**
+ * Clean UTF-8 plain text export with zero Markdown syntax (`#`, `**`, `*`, `` ` ``,
+ * `[x](y)`): title, timestamp line, summary (if non-blank and != title),
+ * deduped body paragraphs, transcript (if non-blank), tags, and links.
+ */
+internal fun buildCapturePlainText(model: ShareExportModel): String = buildString {
+    appendLine(model.title)
+    if (model.timestampLabel.isNotBlank()) {
+        appendLine(model.timestampLabel)
+    }
+    if (model.summary.isNotBlank() && model.summary != model.title) {
+        appendLine()
+        appendLine(model.summary)
+    }
+    if (model.bodyParagraphs.isNotEmpty()) {
+        appendLine()
+        appendLine(model.bodyParagraphs.joinToString("\n\n"))
+    }
+    if (!model.transcript.isNullOrBlank()) {
+        appendLine()
+        appendLine("TRANSCRIPT")
+        appendLine(model.transcript)
+    }
+    if (model.tasks.isNotEmpty()) {
+        appendLine()
+        appendLine("TASKS")
+        model.tasks.forEach { task ->
+            val state = if (task.completed) "Done" else "Open"
+            val due = task.dueLabel.takeIf { it.isNotBlank() }?.let { " (due: $it)" }.orEmpty()
+            appendLine("$state: ${task.title}$due")
+        }
+    }
+    if (model.links.isNotEmpty()) {
+        appendLine()
+        appendLine("LINKS")
+        model.links.forEach { link ->
+            val label = link.title.ifBlank { link.domain }
+            if (label.isNotBlank() && label != link.url) {
+                appendLine("$label - ${link.url}")
+            } else {
+                appendLine(link.url)
+            }
+        }
+    }
+    if (model.tags.isNotEmpty()) {
+        appendLine()
+        appendLine("TAGS")
+        appendLine(model.tags.joinToString(", "))
+    }
+}.trimEnd() + "\n"

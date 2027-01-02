@@ -696,6 +696,8 @@ fun CaptureInspectorSheet(
     // re-tap of the same marker re-seeks.
     var seekRequest by remember(note.id) { mutableStateOf<Pair<Long, Int>?>(null) }
     var seekNonce by remember(note.id) { mutableIntStateOf(0) }
+    var playbackPositionMs by remember(note.id) { mutableIntStateOf(0) }
+    var playbackPlaying by remember(note.id) { mutableStateOf(false) }
     // ADR-0113: apply a pending Ask-citation seek once per open (the
     // scaffold hands it back through [onInitialSeekConsumed]); a capture
     // without audio simply consumes it.
@@ -986,6 +988,10 @@ fun CaptureInspectorSheet(
                     // inside the player, so switching Overview <-> Ask
                     // never interrupts playback or resets the seek.
                     compact = canShowAskTab && inspectorTab == InspectorTab.Ask,
+                    onPlaybackProgress = { pos, playing ->
+                        playbackPositionMs = pos
+                        playbackPlaying = playing
+                    },
                 )
             }
             // Hoisted session state (2026-12-30 Pass 1.5): read once above
@@ -1712,12 +1718,95 @@ fun CaptureInspectorSheet(
                                     fadeOut(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
                             ) {
                                 Column {
-                                    Text(
-                                        text = transcript.orEmpty(),
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.body,
-                                        lineHeight = EssenciaTypeSizes.body * 1.45f,
-                                    )
+                                    val parsedTurns = remember(transcript) {
+                                        parseTranscriptTurns(transcript.orEmpty())
+                                    }
+                                    if (audioFile != null && parsedTurns.isNotEmpty()) {
+                                        val activeIdx = if (playbackPlaying || playbackPositionMs > 0) {
+                                            activeTranscriptTurnIndex(parsedTurns, playbackPositionMs.toLong())
+                                        } else {
+                                            null
+                                        }
+                                        parsedTurns.forEachIndexed { idx, turn ->
+                                            val isActive = idx == activeIdx
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .background(
+                                                        if (isActive) colors.surfaceRaised else colors.surface,
+                                                    )
+                                                    .clickable {
+                                                        seekNonce++
+                                                        seekRequest = turn.timestampMs to seekNonce
+                                                    }
+                                                    .padding(
+                                                        vertical = EssenciaSpacing.xs,
+                                                        horizontal = EssenciaSpacing.xs,
+                                                    ),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.dp)
+                                                        .heightIn(min = 24.dp)
+                                                        .background(
+                                                            if (isActive) {
+                                                                colors.essentialYellow
+                                                            } else {
+                                                                colors.surface
+                                                            },
+                                                        ),
+                                                )
+                                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                                                Text(
+                                                    text = "[${turn.timestampLabel}]",
+                                                    color = if (isActive) {
+                                                        colors.textPrimary
+                                                    } else {
+                                                        colors.textMuted
+                                                    },
+                                                    fontSize = EssenciaTypeSizes.caption,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(top = 2.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    if (!turn.speaker.isNullOrBlank()) {
+                                                        Text(
+                                                            text = turn.speaker,
+                                                            color = colors.textPrimary,
+                                                            fontSize = EssenciaTypeSizes.small,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    if (turn.text.isNotEmpty()) {
+                                                        Text(
+                                                            text = turn.text,
+                                                            color = if (isActive) {
+                                                                colors.textPrimary
+                                                            } else {
+                                                                colors.textSecondary
+                                                            },
+                                                            fontSize = EssenciaTypeSizes.body,
+                                                            lineHeight = EssenciaTypeSizes.body * 1.45f,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = transcript.orEmpty(),
+                                            color = colors.textSecondary,
+                                            fontSize = EssenciaTypeSizes.body,
+                                            lineHeight = EssenciaTypeSizes.body * 1.45f,
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                 }
                             }
@@ -2332,6 +2421,7 @@ fun CaptureInspectorSheet(
                 imageFile = imageFile,
                 markdown = { shareMarkdown?.invoke() },
                 onDismiss = { showShare = false },
+                tapeSegments = tapeSegments,
             )
         }
         val dueTarget = dueEditTask

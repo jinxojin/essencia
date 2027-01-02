@@ -2,10 +2,12 @@ package dev.essencia.mobile.library
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CaptureLinkFfi
+import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_core.TaskFfi
 import java.io.File
 import java.time.ZoneId
@@ -436,5 +438,117 @@ class ShareCaptureTest {
         assertEquals("Decisions:", custom.substring(customRanges.single()))
         // A colon line followed by prose is not a custom heading.
         assertEquals(emptyList<IntRange>(), summaryBoldHeadingRanges("Decisions:\nship it"))
+    }
+
+    private fun sampleSegment(
+        seq: UInt,
+        startMs: ULong,
+        endMs: ULong,
+        speakerLabel: String,
+        text: String,
+    ) = TapeSegmentFfi(
+        seq = seq,
+        startMs = startMs,
+        endMs = endMs,
+        clusterId = 0u,
+        speakerProfileId = null,
+        speakerLabel = speakerLabel,
+        text = text,
+    )
+
+    @Test
+    fun formatSrtTimestampUsesCommaMillisAndZeroPadding() {
+        assertEquals("00:00:00,000", formatSrtTimestamp(0L))
+        assertEquals("00:00:05,250", formatSrtTimestamp(5_250L))
+        assertEquals("01:02:03,009", formatSrtTimestamp(3_723_009L))
+        assertEquals("00:00:00,000", formatSrtTimestamp(-1_000L))
+    }
+
+    @Test
+    fun parseDurationLabelToMsHandlesMmSsAndHMmSs() {
+        assertEquals(65_000L, parseDurationLabelToMs("01:05"))
+        assertEquals(3_723_000L, parseDurationLabelToMs("1:02:03"))
+        assertNull(parseDurationLabelToMs(null))
+        assertNull(parseDurationLabelToMs(""))
+        assertNull(parseDurationLabelToMs("00:75"))
+    }
+
+    @Test
+    fun buildCaptureSrtPrefersTapeSegmentsAndEnforcesMonotonicNonOverlap() {
+        val segments = listOf(
+            // Deliberately out of order and overlapping.
+            sampleSegment(seq = 2u, startMs = 3_000uL, endMs = 6_000uL, speakerLabel = "Bob", text = "Second line."),
+            sampleSegment(seq = 1u, startMs = 0uL, endMs = 4_500uL, speakerLabel = "Alice", text = "First line."),
+            sampleSegment(seq = 3u, startMs = 3_000uL, endMs = 3_000uL, speakerLabel = "", text = "Third line."),
+            sampleSegment(seq = 4u, startMs = 10_000uL, endMs = 11_000uL, speakerLabel = "Skip", text = "   "),
+        )
+        val srt = buildCaptureSrt(
+            transcript = "[00:00] Ignored transcript fallback.",
+            tapeSegments = segments,
+            durationMs = 20_000L,
+        )!!
+        val expected = buildString {
+            append("1\n00:00:00,000 --> 00:00:03,000\nAlice: First line.\n\n")
+            append("2\n00:00:03,000 --> 00:00:06,000\nBob: Second line.\n\n")
+            append("3\n00:00:06,000 --> 00:00:20,000\nThird line.\n")
+        }
+        assertEquals(expected, srt)
+    }
+
+    @Test
+    fun buildCaptureSrtFallsBackToTimestampedTranscriptAndUsesDurationOr5sTail() {
+        val transcript = """
+            [00:00] Alice: Hello team.
+            [00:08] Let's review the roadmap.
+        """.trimIndent()
+        val withDuration = buildCaptureSrt(transcript, emptyList(), durationMs = 15_000L)!!
+        assertTrue(withDuration.contains("1\n00:00:00,000 --> 00:00:08,000\nAlice: Hello team.\n"))
+        assertTrue(withDuration.contains("2\n00:00:08,000 --> 00:00:15,000\nLet's review the roadmap.\n"))
+
+        val withoutDuration = buildCaptureSrt(transcript, emptyList(), durationMs = null)!!
+        assertTrue(withoutDuration.contains("2\n00:00:08,000 --> 00:00:13,000\nLet's review the roadmap.\n"))
+    }
+
+    @Test
+    fun buildCaptureSrtReturnsNullWhenNeitherSegmentsNorTimestampedTranscriptExist() {
+        assertNull(buildCaptureSrt(null, emptyList(), durationMs = 10_000L))
+        assertNull(buildCaptureSrt("Plain un-timestamped note.", emptyList(), durationMs = 10_000L))
+        assertNull(
+            buildCaptureSrt(
+                transcript = "",
+                tapeSegments = listOf(sampleSegment(1u, 0uL, 2_000uL, "Alice", "  ")),
+                durationMs = 10_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun buildCapturePlainTextHasNoMarkdownSyntaxAndDeduplicatesBody() {
+        val note = sampleNote(
+            title = "Weekly Sync",
+            summary = "Short summary.",
+            body = "Agenda item one.\n\nTranscript: Remember the headlamp.",
+            transcript = "Remember the headlamp.",
+            tags = listOf("work", "sync"),
+        )
+        val model = buildShareExportModel(
+            note = note,
+            tasks = listOf(sampleTask("t1", "Send recap", status = "open", dueLabel = "No due date")),
+            imageFile = null,
+        )
+        val txt = buildCapturePlainText(model)
+        assertFalse(txt.contains('#'))
+        assertFalse(txt.contains("**"))
+        assertFalse(txt.contains('`'))
+        assertFalse(txt.contains("]("))
+        assertTrue(txt.startsWith("Weekly Sync\n"))
+        assertTrue(txt.contains("Short summary."))
+        assertTrue(txt.contains("Agenda item one."))
+        assertTrue(txt.contains("TRANSCRIPT\nRemember the headlamp."))
+        // Transcript should appear only once (deduped out of body).
+        assertEquals(1, Regex("Remember the headlamp\\.").findAll(txt).count())
+        assertTrue(txt.contains("Open: Send recap"))
+        assertTrue(txt.contains("Checklist - https://example.com/checklist"))
+        assertTrue(txt.contains("TAGS\nwork, sync"))
     }
 }

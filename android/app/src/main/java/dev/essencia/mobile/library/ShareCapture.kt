@@ -25,6 +25,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -61,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.essencia.mobile.components.ADW_CARD_RADIUS
@@ -78,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_core.TaskFfi
 import java.io.File
 import java.io.FileOutputStream
@@ -107,6 +112,7 @@ fun CaptureShareSheet(
     imageFile: File?,
     markdown: () -> String?,
     onDismiss: () -> Unit,
+    tapeSegments: List<TapeSegmentFfi> = emptyList(),
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -120,6 +126,21 @@ fun CaptureShareSheet(
 
     val model = remember(note, tasks, photoFile?.path) {
         buildShareExportModel(note, tasks, photoFile)
+    }
+    val durationMs = remember(note.audioDuration) {
+        parseDurationLabelToMs(note.audioDuration)
+    }
+    val srtText = remember(note.transcript, tapeSegments, durationMs) {
+        buildCaptureSrt(note.transcript, tapeSegments, durationMs)
+    }
+    val plainText = remember(model) {
+        buildCapturePlainText(model)
+    }
+    val availableFormats = remember(srtText) {
+        ShareFormat.entries.filter { it != ShareFormat.SRT || srtText != null }
+    }
+    LaunchedEffect(availableFormats) {
+        if (format !in availableFormats) format = ShareFormat.IMAGE
     }
     val cardPalette = remember(colors) { ExportPalette.fromEssenciaPalette(colors) }
     val markdownPreview by produceState("", note.id, tasks, format) {
@@ -146,6 +167,7 @@ fun CaptureShareSheet(
                             imageFile = photoFile,
                             markdown = markdown,
                             palette = cardPalette,
+                            tapeSegments = tapeSegments,
                         )
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             file.inputStream().use { it.copyTo(out) }
@@ -173,6 +195,7 @@ fun CaptureShareSheet(
                         imageFile = photoFile,
                         markdown = markdown,
                         palette = cardPalette,
+                        tapeSegments = tapeSegments,
                     )
                 }.getOrNull()
             }
@@ -283,7 +306,12 @@ fun CaptureShareSheet(
                         PreviewPlaceholder("Rendering PDF…")
                     }
                 }
-                ShareFormat.MARKDOWN -> {
+                ShareFormat.MARKDOWN, ShareFormat.SRT, ShareFormat.PLAIN_TEXT -> {
+                    val previewText = when (format) {
+                        ShareFormat.SRT -> srtText.orEmpty()
+                        ShareFormat.PLAIN_TEXT -> plainText
+                        else -> markdownPreview.ifBlank { "Preparing Markdown…" }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -298,7 +326,7 @@ fun CaptureShareSheet(
                             .verticalScroll(rememberScrollState()),
                     ) {
                         Text(
-                            text = markdownPreview.ifBlank { "Preparing Markdown…" },
+                            text = previewText,
                             color = colors.textSecondary,
                             fontFamily = FontFamily.Monospace,
                             fontSize = EssenciaTypeSizes.caption,
@@ -342,10 +370,12 @@ fun CaptureShareSheet(
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
         ) {
-            ShareFormat.entries.forEach { candidate ->
+            availableFormats.forEach { candidate ->
                 val selected = candidate == format
                 Surface(
                     onClick = { format = candidate },
@@ -357,26 +387,30 @@ fun CaptureShareSheet(
                         null
                     },
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 84.dp)
+                        .widthIn(min = 84.dp)
+                        .heightIn(min = 76.dp)
                         .semantics { contentDescription = candidate.label },
                 ) {
                     Column(
-                        modifier = Modifier.padding(EssenciaSpacing.md),
+                        modifier = Modifier.padding(
+                            horizontal = EssenciaSpacing.smd,
+                            vertical = EssenciaSpacing.smd,
+                        ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
                             painter = EssenciaIcons.painter(candidate.icon),
                             contentDescription = null,
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                         Text(
                             candidate.label,
                             color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
+                            fontSize = EssenciaTypeSizes.small,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -484,6 +518,7 @@ private fun buildShareFile(
     imageFile: File?,
     markdown: () -> String?,
     palette: ExportPalette,
+    tapeSegments: List<TapeSegmentFfi> = emptyList(),
 ): File {
     val dir = File(context.cacheDir, "share").apply { mkdirs() }
     val model = buildShareExportModel(note, tasks, imageFile)
@@ -492,6 +527,18 @@ private fun buildShareFile(
             val file = File(dir, shareFileName(note, format.extension))
             val text = markdown() ?: fallbackMarkdown(note, tasks)
             file.writeText(text, Charsets.UTF_8)
+            file
+        }
+        ShareFormat.SRT -> {
+            val file = File(dir, shareFileName(note, format.extension))
+            val durationMs = parseDurationLabelToMs(note.audioDuration)
+            val srt = buildCaptureSrt(note.transcript, tapeSegments, durationMs).orEmpty()
+            file.writeText(srt, Charsets.UTF_8)
+            file
+        }
+        ShareFormat.PLAIN_TEXT -> {
+            val file = File(dir, shareFileName(note, format.extension))
+            file.writeText(buildCapturePlainText(model), Charsets.UTF_8)
             file
         }
         ShareFormat.IMAGE -> {
