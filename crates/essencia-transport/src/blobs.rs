@@ -529,7 +529,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn oversized_chunk_is_rejected_before_extending_and_receiver_recovers() {
         let data = b"tiny".to_vec();
         let hash = content_hash(&data);
