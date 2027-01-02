@@ -2045,16 +2045,20 @@ mod serve_tests {
     #[tokio::test]
     async fn pending_cap_refuses_excess_then_recovers() {
         let fixture = serve_fixture("cap").await;
-        // Fill every pending slot with silent handshakes.
-        let mut silent_conns = Vec::new();
+        // Fill every pending slot with silent handshakes. The
+        // streams must stay open alongside the connections:
+        // dropping a send stream implicitly finishes it, and the
+        // resulting EOF before `Hello` ends the handshake and
+        // frees the pending slot this test means to occupy.
+        let mut silent_peers = Vec::new();
         for _ in 0..MAX_PENDING_HANDSHAKES {
             let conn = fixture
                 .silent
                 .connect(fixture.server.id(), ALPN)
                 .await
                 .unwrap();
-            let (_send, _recv) = conn.open_bi().await.unwrap();
-            silent_conns.push(conn);
+            let streams = conn.open_bi().await.unwrap();
+            silent_peers.push((conn, streams));
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
@@ -2070,7 +2074,7 @@ mod serve_tests {
 
         // Once the silent peers go away their slots free and the
         // legit peer syncs normally.
-        drop(silent_conns);
+        drop(silent_peers);
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         let stats = legit_sync(&fixture).await;
         assert_eq!(stats.events_sent, 1);
