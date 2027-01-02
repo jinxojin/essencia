@@ -40,9 +40,15 @@ Constraints that shape the choice:
    by the per-page 256-event cap. `Hello`/`Done` extend *framing*, not the
    frozen v1 `EventBatch` wire format. Handshakes are bounded: stream
    accept and the peer `Hello` share one ~10 s deadline, connection setup
-   waits are bounded, and at most 64 frames may queue before an
-   authenticated `Hello` (an unauthenticated peer cannot hold a session
-   or force unbounded buffering).
+   waits are bounded (the plain dial has the same ~10 s deadline), and at
+   most 64 frames may queue before an authenticated `Hello` (an
+   unauthenticated peer cannot hold a session or force unbounded
+   buffering). The listener serves connections concurrently under
+   admission caps — at most 4 pre-authentication handshakes, 4
+   authenticated sessions, and 2 sessions per peer endpoint. The
+   listener refuses or drops excess attempts for the peer to retry and
+   never queues them, so a silent or long-running peer cannot block
+   other paired peers.
 
 3. **Dial by the paired `EndpointId`; mDNS discovery is a follow-up.**
    Direct dial already works on LAN via the QR-paired node id. LAN auto-
