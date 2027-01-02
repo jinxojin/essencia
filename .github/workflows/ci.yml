@@ -15,7 +15,7 @@ jobs:
   # static checks, parallel with the heavy rust job below so copy and
   # token regressions surface without waiting for cargo build --release.
   hygiene:
-    name: token parity / STE100 copy
+    name: token parity / STE100 copy / notices
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +40,10 @@ jobs:
         run: python3 scripts/gen_icons.py --check
       - name: Mascot drawable check
         run: python3 scripts/gen_mascots.py --check
+      - name: Third-party notices check
+        run: |
+          python3 scripts/check-notices.py --self-test
+          python3 scripts/check-notices.py
 
   rust:
     name: fmt / check / clippy / test (default + iroh)

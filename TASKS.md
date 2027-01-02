@@ -809,5 +809,24 @@ connected. Evidence: `docs/DEVICE_VERIFICATION.md` Results log,
   `docs/decisions/README.md`, `docs/SYNC_PROTOCOL.md`, and
   `docs/DESIGN_SYNC.md` (retired device-local Voice ID note; logged
   Desktop PR #25/#27 mirrors `4a05307`).
-- [ ] **Mobile `iroh_transport.rs` receiver `stats.blob_failed`:**
-  Deferred while Muse's PR stack is open.
+- [x] **Mobile `iroh_transport.rs` receiver `stats.blob_failed`:**
+  Increments `stats.blob_failed` on inbound `BlobAck { ok: false }`
+  (`rejected_blobs_send_negative_ack_and_count_blob_failed`) and fixes
+  `BlobWant` ordering relative to `BatchesDone` (`a030154`).
+- [x] **Rebase onto merged PRs #35–#37:**
+  Rebased Batch 4 onto `5fef71d` (`bd8d996`, `a6f8cb4`) with zero
+  regressions.
+- [x] **Desktop PR #37 mirror & poison-event isolation pinning (`5bde4e0`):**
+  Mirrored concurrent dual-ALPN `serve_loop` (`src/app/lan_listener.rs`),
+  admission caps (`MAX_PENDING_HANDSHAKES = 4`,
+  `MAX_CONCURRENT_SESSIONS = 4`, `MAX_SESSIONS_PER_PEER = 2`),
+  `DIAL_TIMEOUT`, post-auth permit swap, serialized outcome delivery,
+  2 s shutdown drain-abort, `BlobWant` ordering fix, and poison-event
+  isolation tests.
+- [x] **CI notices check wiring:**
+  Added `scripts/check-notices.py --self-test` and
+  `scripts/check-notices.py` to `.github/workflows/ci.yml`.
+- [x] **Close `DESIGN_SYNC.md` parity rows:**
+  Closed poison-event isolation (row 3), PR #27 (`stats.blob_failed`
+  and `BlobWant` ordering), and PR #37 (transport concurrency and
+  admission caps).
