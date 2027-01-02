@@ -51,7 +51,7 @@ import uniffi.essencia_core.CoreHandle
  * homescreen Tape widget runs its own screen-gated 1 Hz partial tick;
  * see MeetingWidgetTicker.) Unit-tested by TapeNotificationSpecTest.
  */
-internal data class MeetingNotificationSpec(
+internal data class TapeNotificationSpec(
     val contentText: String,
     val usesChronometer: Boolean,
     val showWhen: Boolean,
@@ -59,15 +59,15 @@ internal data class MeetingNotificationSpec(
     val isPaused: Boolean,
 )
 
-internal fun meetingNotificationSpec(
+internal fun tapeNotificationSpec(
     starting: Boolean,
     paused: Boolean,
     elapsedMs: Long,
     markerCount: Int,
     nowWallMs: Long,
-): MeetingNotificationSpec {
+): TapeNotificationSpec {
     if (starting) {
-        return MeetingNotificationSpec(
+        return TapeNotificationSpec(
             // 2026-12-28 bundle: the shade copy trims to the moment —
             // the chronometer carries the state, no duplicate wording.
             contentText = "Starting…",
@@ -83,8 +83,8 @@ internal fun meetingNotificationSpec(
         else -> " · $markerCount markers"
     }
     return if (paused) {
-        MeetingNotificationSpec(
-            contentText = "Paused · ${formatMeetingTimestamp(elapsedMs)}$markerSuffix",
+        TapeNotificationSpec(
+            contentText = "Paused · ${formatTapeTimestamp(elapsedMs)}$markerSuffix",
             usesChronometer = false,
             showWhen = false,
             whenMs = nowWallMs,
@@ -99,7 +99,7 @@ internal fun meetingNotificationSpec(
             1 -> "1 marker"
             else -> "$markerCount markers"
         }
-        MeetingNotificationSpec(
+        TapeNotificationSpec(
             contentText = activeText,
             usesChronometer = true,
             showWhen = true,
@@ -119,14 +119,14 @@ internal fun meetingNotificationSpec(
  * because PendingIntent identity ignores extras, and the flags make the
  * tap land on a fresh task instead of resuming a stale one.
  */
-internal data class MeetingOpenActivitySpec(
+internal data class TapeOpenActivitySpec(
     val requestCode: Int,
     val modeExtra: String,
     val flags: Int,
 )
 
 /** The tape notification's open-app spec. Pure — unit-tested. */
-internal fun meetingOpenActivitySpec(): MeetingOpenActivitySpec = MeetingOpenActivitySpec(
+internal fun tapeOpenActivitySpec(): TapeOpenActivitySpec = TapeOpenActivitySpec(
     requestCode = 4,
     modeExtra = EssenciaActivity.EXTRA_MODE,
     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
@@ -197,7 +197,7 @@ class MeetingRecorderService : Service() {
         startForeground(
             NOTIFICATION_ID,
             buildNotification(
-                meetingNotificationSpec(
+                tapeNotificationSpec(
                     starting = true,
                     paused = false,
                     elapsedMs = 0L,
@@ -557,7 +557,7 @@ class MeetingRecorderService : Service() {
 
     private fun updateNotification() {
         val spec = synchronized(stateLock) {
-            meetingNotificationSpec(
+            tapeNotificationSpec(
                 starting = false,
                 paused = paused,
                 elapsedMs = activeWriter?.elapsedMs() ?: 0L,
@@ -584,8 +584,8 @@ class MeetingRecorderService : Service() {
         }
     }
 
-    private fun buildNotification(spec: MeetingNotificationSpec): Notification {
-        val open = meetingOpenActivitySpec()
+    private fun buildNotification(spec: TapeNotificationSpec): Notification {
+        val open = tapeOpenActivitySpec()
         val openIntent = PendingIntent.getActivity(
             this,
             open.requestCode,
@@ -722,7 +722,7 @@ class MeetingRecorderService : Service() {
             if (paused) 0f else activeWriter?.inputLevel ?: 0f
         }
 
-        fun markers(): List<MeetingMarker> = synchronized(stateLock) {
+        fun markers(): List<TapeMarker> = synchronized(stateLock) {
             activeWriter?.markers() ?: emptyList()
         }
 
@@ -730,8 +730,8 @@ class MeetingRecorderService : Service() {
           *  current formatted second (used by the Tape widget while paused). */
         fun isCurrentSecondMarked(): Boolean = synchronized(stateLock) {
             val writer = activeWriter ?: return false
-            val stamp = formatMeetingTimestamp(writer.elapsedMs())
-            writer.markers().any { formatMeetingTimestamp(it.timestampMs) == stamp }
+            val stamp = formatTapeTimestamp(writer.elapsedMs())
+            writer.markers().any { formatTapeTimestamp(it.timestampMs) == stamp }
         }
 
         /** The live draft, or null when no session is active. */

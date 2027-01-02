@@ -188,7 +188,7 @@ fn chunk_split_respects_budget_and_carry() {
 
 #[test]
 fn map_notes_parse_and_bad_reply_is_an_error() {
-    let notes = parse_meeting_map_notes(
+    let notes = parse_tape_map_notes(
         r#"{"summary":"Shipped phase 1.","key_points":["Ship Friday"],"open_items":[],"tasks":[{"title":"Email Sam","due_text":"Friday"}]}"#,
     )
     .expect("parse");
@@ -197,25 +197,25 @@ fn map_notes_parse_and_bad_reply_is_an_error() {
     assert_eq!(notes.tasks.len(), 1);
     // Legacy alias: pre-slice replies spelling the field "decisions"
     // still parse into key_points.
-    let legacy = parse_meeting_map_notes(
+    let legacy = parse_tape_map_notes(
         r#"{"summary":"Shipped phase 1.","decisions":["Ship Friday"],"open_items":[],"tasks":[]}"#,
     )
     .expect("legacy alias parse");
     assert_eq!(legacy.key_points, vec!["Ship Friday".to_owned()]);
     assert!(matches!(
-        parse_meeting_map_notes("no json here"),
+        parse_tape_map_notes("no json here"),
         Err(InferenceError::Parse(_))
     ));
 }
 
 #[test]
 fn reduce_notes_accept_key_points_and_legacy_alias() {
-    let notes = parse_meeting_reduce_notes(
+    let notes = parse_tape_reduce_notes(
         r#"{"title":"Standup","overview":"Short sync.","key_points":["Ship Friday"],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#,
     )
     .expect("parse");
     assert_eq!(notes.key_points, vec!["Ship Friday".to_owned()]);
-    let legacy = parse_meeting_reduce_notes(
+    let legacy = parse_tape_reduce_notes(
         r#"{"title":"Standup","overview":"Short sync.","key_decisions":["Ship Friday"],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#,
     )
     .expect("legacy alias parse");
@@ -225,14 +225,14 @@ fn reduce_notes_accept_key_points_and_legacy_alias() {
 #[test]
 fn map_notes_tolerate_bare_strings_and_objects() {
     // Bare string in open_items
-    let notes = parse_meeting_map_notes(
+    let notes = parse_tape_map_notes(
         r#"{"summary":"Test","key_points":[],"open_items":"Review budget","tasks":[]}"#,
     )
     .expect("bare string parse");
     assert_eq!(notes.open_items, vec!["Review budget".to_owned()]);
 
     // Object items in key_points
-    let notes = parse_meeting_map_notes(
+    let notes = parse_tape_map_notes(
         r#"{"summary":"Test","key_points":[{"text":"Ship API"},{"point":"Update docs"}],"open_items":[],"tasks":[]}"#
     )
     .expect("object items parse");
@@ -241,7 +241,7 @@ fn map_notes_tolerate_bare_strings_and_objects() {
     assert_eq!(notes.key_points[1], "Update docs");
 
     // Trailing commas
-    let notes = parse_meeting_map_notes(
+    let notes = parse_tape_map_notes(
         r#"{"summary":"Test","key_points":["A","B",],"open_items":[],"tasks":[]}"#,
     )
     .expect("trailing comma parse");
@@ -249,7 +249,7 @@ fn map_notes_tolerate_bare_strings_and_objects() {
 
     // Null and empty values
     let notes =
-        parse_meeting_map_notes(r#"{"summary":null,"key_points":null,"open_items":[],"tasks":[]}"#)
+        parse_tape_map_notes(r#"{"summary":null,"key_points":null,"open_items":[],"tasks":[]}"#)
             .expect("null values parse");
     assert_eq!(notes.summary, "");
     assert!(notes.key_points.is_empty());
@@ -258,7 +258,7 @@ fn map_notes_tolerate_bare_strings_and_objects() {
 #[test]
 fn reduce_notes_tolerate_objects_and_bare_strings() {
     // Object items in highlights
-    let notes = parse_meeting_reduce_notes(
+    let notes = parse_tape_reduce_notes(
         r#"{"title":"Standup","overview":"Sync","key_points":[],"highlights":[{"summary":"Budget approved"},{"item":"API shipped"}],"open_items":[],"tags":[],"tasks":[]}"#
     )
     .expect("object highlights parse");
@@ -267,14 +267,14 @@ fn reduce_notes_tolerate_objects_and_bare_strings() {
     assert_eq!(notes.highlights[1], "API shipped");
 
     // Bare string in tags
-    let notes = parse_meeting_reduce_notes(
+    let notes = parse_tape_reduce_notes(
         r#"{"title":"Standup","overview":"Sync","key_points":[],"highlights":[],"open_items":[],"tags":"urgent","tasks":[]}"#
     )
     .expect("bare string tags parse");
     assert_eq!(notes.tags, vec!["urgent".to_owned()]);
 
     // Drop "none" and "n/a" case-insensitive
-    let notes = parse_meeting_reduce_notes(
+    let notes = parse_tape_reduce_notes(
         r#"{"title":"Standup","overview":"Sync","key_points":[],"highlights":[],"open_items":[],"tags":["None","N/A","valid"],"tasks":[]}"#
     )
     .expect("none/na filter parse");
@@ -302,11 +302,6 @@ fn tape_tag_survives_normalization_and_leads() {
     let legacy = tape_tags(&["MEETING".to_owned(), "roadmap".to_owned()]);
     assert_eq!(legacy.first().map(String::as_str), Some("tape"));
     assert_eq!(legacy, vec!["tape".to_owned(), "roadmap".to_owned()]);
-    // The Phase 1 alias behaves identically.
-    assert_eq!(
-        meeting_tags(&["Planning".to_owned()]),
-        tape_tags(&["Planning".to_owned()])
-    );
     // A full topical list is trimmed at the tail, never at the tag.
     let crowded = tape_tags(&[
         "alpha".to_owned(),
@@ -377,9 +372,9 @@ fn parse_tape_kind_accepts_bare_word_replies() {
 }
 
 #[test]
-fn parse_meeting_reduce_notes_repairs_unquoted_tags_array() {
+fn parse_tape_reduce_notes_repairs_unquoted_tags_array() {
     let raw = "```json\n{\n  \"title\": \"weekly student success meeting\",\n  \"overview\": \"Discussed attendance.\",\n  \"key_points\": [\"Check Friday absences\"],\n  \"open_items\": [],\n  \"highlights\": [],\n  \"tags\": [\n    attendance, health, student support, family issues\n  ],\n  \"tasks\": [\n    {\n      \"title\": \"Organize a pancake breakfast\",\n      \"due_text\": \"\"\n    }\n  ]\n}\n```";
-    let notes = parse_meeting_reduce_notes(raw).expect("repairs unquoted tags array");
+    let notes = parse_tape_reduce_notes(raw).expect("repairs unquoted tags array");
     assert_eq!(
         notes.tags,
         vec!["attendance", "health", "student support", "family issues"]
@@ -401,7 +396,7 @@ fn markers_are_read_from_the_body() {
 #[test]
 fn summary_omits_empty_sections() {
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Meeting,
             "Overview.",
             &["Ship Friday".to_owned()],
@@ -411,7 +406,7 @@ fn summary_omits_empty_sections() {
         "Overview.\n\nKey decisions:\n- Ship Friday"
     );
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Lecture,
             "",
             &["Photosynthesis".to_owned()],
@@ -421,7 +416,7 @@ fn summary_omits_empty_sections() {
         "Key concepts:\n- Photosynthesis"
     );
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Interview,
             "",
             &["Always ship".to_owned()],
@@ -431,7 +426,7 @@ fn summary_omits_empty_sections() {
         "Key answers:\n- Always ship"
     );
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::General,
             "",
             &["Mixed topics".to_owned()],
@@ -441,15 +436,15 @@ fn summary_omits_empty_sections() {
         "Key points:\n- Mixed topics"
     );
     assert_eq!(
-        assemble_meeting_summary(TapeKind::Meeting, "", &[], &[], &[]),
+        assemble_tape_summary(TapeKind::Meeting, "", &[], &[], &[]),
         ""
     );
     assert_eq!(
-        assemble_meeting_summary(TapeKind::Meeting, "", &[], &["Ask legal".to_owned()], &[]),
+        assemble_tape_summary(TapeKind::Meeting, "", &[], &["Ask legal".to_owned()], &[]),
         "Open items:\n- Ask legal"
     );
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Meeting,
             "",
             &[],
@@ -464,7 +459,7 @@ fn summary_omits_empty_sections() {
 fn summary_cross_section_dedup() {
     // Bullet appears in both key_points and open_items: second is dropped
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Meeting,
             "",
             &["Ship API".to_owned()],
@@ -476,7 +471,7 @@ fn summary_cross_section_dedup() {
 
     // Bullet appears in all three sections: only first survives
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Meeting,
             "",
             &["Update docs".to_owned()],
@@ -488,7 +483,7 @@ fn summary_cross_section_dedup() {
 
     // Section entirely deduped away: header omitted
     assert_eq!(
-        assemble_meeting_summary(
+        assemble_tape_summary(
             TapeKind::Meeting,
             "Overview.",
             &["Budget approved".to_owned()],
@@ -501,7 +496,7 @@ fn summary_cross_section_dedup() {
 
 #[test]
 fn summary_scrubs_marked_moments_and_inline_timestamps() {
-    let out = assemble_meeting_summary(
+    let out = assemble_tape_summary(
         TapeKind::Meeting,
         "Marked moments: [00:18], [00:54]. Budget passed ([00:50]).",
         &[
@@ -542,7 +537,7 @@ fn summary_suppresses_near_duplicate_bullets_across_sections() {
         "Highlight epsilon5".to_owned(),
         "Highlight epsilon6".to_owned(),
     ];
-    let out = assemble_meeting_summary(TapeKind::Meeting, "", &many_kp, &open, &highlights);
+    let out = assemble_tape_summary(TapeKind::Meeting, "", &many_kp, &open, &highlights);
     assert!(out.contains("Confirm warehouse lease renewal terms"));
     assert!(!out.contains("Finalize the budget allocation"));
     assert!(!out.contains("Finalize budget allocation with the finance team"));
@@ -555,7 +550,7 @@ fn summary_suppresses_near_duplicate_bullets_across_sections() {
 
 #[test]
 fn summary_strips_leaked_overview_field_labels() {
-    let out = assemble_meeting_summary(
+    let out = assemble_tape_summary(
         TapeKind::General,
         "Short summary of the call. Tags: phone, lease Tasks: call back",
         &["Replace kitchen faucet".to_owned()],
@@ -799,7 +794,7 @@ fn classifier_excerpt_strips_markers_and_shapes_long_text() {
 #[test]
 fn merged_notes_dedupe_and_drop_meta_tasks() {
     let notes = vec![
-        MeetingMapNotes {
+        TapeMapNotes {
             summary: "Phase 1 scoped.".to_owned(),
             key_points: vec!["Ship Friday".to_owned()],
             open_items: vec!["Ask legal".to_owned()],
@@ -814,7 +809,7 @@ fn merged_notes_dedupe_and_drop_meta_tasks() {
                 },
             ],
         },
-        MeetingMapNotes {
+        TapeMapNotes {
             summary: "Phase 1 scoped.".to_owned(),
             key_points: vec!["ship friday".to_owned()],
             open_items: Vec::new(),
@@ -852,7 +847,7 @@ fn reduce_notes_tolerate_nulls_extra_task_keys_and_string_tasks() {
             42
         ]
     }"#;
-    let parsed = parse_meeting_reduce_notes(raw).expect("tolerant reduce parse");
+    let parsed = parse_tape_reduce_notes(raw).expect("tolerant reduce parse");
     assert_eq!(parsed.title, "Clinic sync");
     assert_eq!(parsed.overview, "");
     assert_eq!(parsed.key_points, vec!["Move flu shots to Tuesday"]);
@@ -893,7 +888,7 @@ fn map_notes_tolerate_nulls_extra_task_keys_and_string_tasks() {
             "Book room"
         ]
     }"#;
-    let parsed = parse_meeting_map_notes(raw).expect("tolerant map parse");
+    let parsed = parse_tape_map_notes(raw).expect("tolerant map parse");
     assert_eq!(parsed.summary, "");
     assert_eq!(parsed.key_points, vec!["Ship Friday"]);
     assert!(parsed.open_items.is_empty());
@@ -914,7 +909,7 @@ fn map_notes_tolerate_nulls_extra_task_keys_and_string_tasks() {
 
 #[test]
 fn wave_a_drops_placeholders_meetings_tag_dedupes_tasks_and_normalizes_title() {
-    let summary = assemble_meeting_summary(
+    let summary = assemble_tape_summary(
         TapeKind::Meeting,
         "Overview line.",
         &["Ship checkout config".to_owned()],

@@ -23,8 +23,8 @@
     <string name="shortcut_sync_short">Sync now</string>
     <string name="shortcut_sync_long">Sync with paired devices now</string>
     <string name="shortcut_meeting_short">Tape</string>
-    <string name="shortcut_meeting_long">Start a tape</string>
-    <string name="meeting_tile_label">Record a Tape</string>
+    <string name="shortcut_meeting_long">Start tape</string>
+    <string name="meeting_tile_label">Start tape</string>
     <string name="meeting_tile_subtitle_recording">Recording</string>
     <string name="meeting_tile_subtitle_paused">Paused</string>
     <string name="a11y_label">Essencia Essential Key</string>

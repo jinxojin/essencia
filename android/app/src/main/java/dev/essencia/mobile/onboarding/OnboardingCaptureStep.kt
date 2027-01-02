@@ -73,7 +73,7 @@ internal fun OnboardingCaptureStep() {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    // ON_RESUME re-probe (SetupScreen pattern): every probe below is
+    // ON_RESUME re-probe (SettingsScreen pattern): every probe below is
     // keyed on this tick, so returning from any system surface re-reads
     // live state instead of showing a stale snapshot.
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -247,7 +247,7 @@ internal fun OnboardingCaptureStep() {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             SettingsCardDescription(
                 if (micGranted) {
-                    "Allowed. Voice notes and transcription record audio."
+                    "Allowed. Voice notes and transcription capture audio."
                 } else {
                     "Voice notes and transcription need microphone access. " +
                         "Everything else captures without it."

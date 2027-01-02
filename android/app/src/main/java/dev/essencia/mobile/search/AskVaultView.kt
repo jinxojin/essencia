@@ -63,7 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.capture.formatTapeTimestamp
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwStatusChip
 import dev.essencia.mobile.components.AppToasts
@@ -100,7 +100,7 @@ private val ASK_EXAMPLE_QUESTIONS = listOf(
  *  function — JVM-tested without Compose. */
 internal fun askCaptureSourceLabel(index: Int, title: String, seekMs: Long?): String {
     val base = "[${index + 1}] ${title.ifBlank { "(untitled)" }}"
-    return if (seekMs == null) base else "$base · ${formatMeetingTimestamp(seekMs)}"
+    return if (seekMs == null) base else "$base · ${formatTapeTimestamp(seekMs)}"
 }
 
 /** Hide orphaned source pills when a turn failed with no answer rendered. */

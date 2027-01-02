@@ -473,10 +473,10 @@ pub fn user_body_markers(body: &str) -> Vec<String> {
 
 /// Trims a Map reply that failed to parse down to a usable excerpt so one
 /// bad chunk degrades instead of losing the whole meeting.
-pub fn chunk_excerpt_fallback(chunk: &str) -> MeetingMapNotes {
+pub fn chunk_excerpt_fallback(chunk: &str) -> TapeMapNotes {
     let trimmed = chunk.trim();
     let excerpt: String = trimmed.chars().take(400).collect();
-    MeetingMapNotes {
+    TapeMapNotes {
         summary: excerpt,
         key_points: Vec::new(),
         open_items: Vec::new(),

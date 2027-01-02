@@ -47,30 +47,30 @@ class TapeFilterTest {
     @Test
     fun tapeTagMatchesBothSpellingsCaseInsensitively() {
         // Canonical `tape` spelling (Tape Mode slice 3).
-        assertTrue(isMeetingNote(note(listOf("tape"))))
-        assertTrue(isMeetingNote(note(listOf("Tape"))))
-        assertTrue(isMeetingNote(note(listOf("notes", "tape"))))
+        assertTrue(isTapeNote(note(listOf("tape"))))
+        assertTrue(isTapeNote(note(listOf("Tape"))))
+        assertTrue(isTapeNote(note(listOf("notes", "tape"))))
         // Legacy `meeting` spelling stays read-compatible.
-        assertTrue(isMeetingNote(note(listOf("meeting"))))
-        assertTrue(isMeetingNote(note(listOf("Meeting"))))
-        assertTrue(isMeetingNote(note(listOf("notes", "meeting"))))
+        assertTrue(isTapeNote(note(listOf("meeting"))))
+        assertTrue(isTapeNote(note(listOf("Meeting"))))
+        assertTrue(isTapeNote(note(listOf("notes", "meeting"))))
         // Near-miss tags are not tape captures.
-        assertFalse(isMeetingNote(note(listOf("meetings"))))
-        assertFalse(isMeetingNote(note(listOf("tapes"))))
-        assertFalse(isMeetingNote(note(listOf("notes"))))
-        assertFalse(isMeetingNote(note(emptyList())))
+        assertFalse(isTapeNote(note(listOf("meetings"))))
+        assertFalse(isTapeNote(note(listOf("tapes"))))
+        assertFalse(isTapeNote(note(listOf("notes"))))
+        assertFalse(isTapeNote(note(emptyList())))
     }
 
     @Test
     fun completeOnlyWhenWorkspaceCountKnownAndMatched() {
         // Count not loaded yet: never settle on the first page.
-        assertFalse(meetingsComplete(expectedCount = null, loadedMatches = 5))
+        assertFalse(tapesComplete(expectedCount = null, loadedMatches = 5))
         // Matched / overshoot (count stale low): complete.
-        assertTrue(meetingsComplete(expectedCount = 3, loadedMatches = 3))
-        assertTrue(meetingsComplete(expectedCount = 3, loadedMatches = 4))
-        assertTrue(meetingsComplete(expectedCount = 0, loadedMatches = 0))
+        assertTrue(tapesComplete(expectedCount = 3, loadedMatches = 3))
+        assertTrue(tapesComplete(expectedCount = 3, loadedMatches = 4))
+        assertTrue(tapesComplete(expectedCount = 0, loadedMatches = 0))
         // Members may still hide on older pages: keep loading.
-        assertFalse(meetingsComplete(expectedCount = 3, loadedMatches = 2))
+        assertFalse(tapesComplete(expectedCount = 3, loadedMatches = 2))
     }
 
     @Test

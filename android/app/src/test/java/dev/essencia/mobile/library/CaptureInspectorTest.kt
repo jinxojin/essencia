@@ -1,6 +1,6 @@
 package dev.essencia.mobile.library
 
-import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.capture.formatTapeTimestamp
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.home.ProcessEngineAvailability
 import dev.essencia.mobile.home.ProcessOverride
@@ -371,7 +371,7 @@ class CaptureInspectorTest {
         val displayed = inspectorDisplayMarkers(body)
         assertEquals(
             listOf("00:05", "01:20", "02:00"),
-            displayed.map { formatMeetingTimestamp(it.timestampMs) },
+            displayed.map { formatTapeTimestamp(it.timestampMs) },
         )
         assertEquals("First take", displayed.first().label)
         assertEquals("Second take", displayed[1].label)

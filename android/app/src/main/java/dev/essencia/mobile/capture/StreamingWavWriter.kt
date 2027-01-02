@@ -60,7 +60,7 @@ class StreamingWavWriter internal constructor(
 
     // Marker list guarded by [lock]; the sidecar write-through copy
     // mirrors it for the crash-recovery path.
-    private val markerList = mutableListOf<MeetingMarker>()
+    private val markerList = mutableListOf<TapeMarker>()
 
     @Volatile
     private var levelInternal: Float = 0f
@@ -338,14 +338,14 @@ class StreamingWavWriter internal constructor(
     /** Append a marker at the current elapsed time and mirror the line
      *  into the sidecar. Returns the marker, or null when no session
      *  is active or the formatted second is already marked. */
-    fun addMarker(label: String): MeetingMarker? = synchronized(lock) {
+    fun addMarker(label: String): TapeMarker? = synchronized(lock) {
         if (sidecarFile == null) return null
         val nowMs = elapsedMs()
-        val stamp = formatMeetingTimestamp(nowMs)
-        if (markerList.any { formatMeetingTimestamp(it.timestampMs) == stamp }) {
+        val stamp = formatTapeTimestamp(nowMs)
+        if (markerList.any { formatTapeTimestamp(it.timestampMs) == stamp }) {
             return null
         }
-        val marker = MeetingMarker(
+        val marker = TapeMarker(
             id = "m${markerList.size}",
             timestampMs = nowMs,
             label = label.trim(),
@@ -366,7 +366,7 @@ class StreamingWavWriter internal constructor(
     }
 
     /** The in-memory marker list (source of truth; sidecar-independent). */
-    fun markers(): List<MeetingMarker> = synchronized(lock) { markerList.toList() }
+    fun markers(): List<TapeMarker> = synchronized(lock) { markerList.toList() }
 
     private fun rewriteSidecar() {
         val sidecar = sidecarFile ?: return

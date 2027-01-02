@@ -7,32 +7,32 @@ import org.junit.Test
 /** Pure marker formatting/parsing (ADR-0111 Phase 1 Slice B): the
  *  `[MM:SS] label` sidecar/body format, the MM:SS vs H:MM:SS rollover,
  *  and the tolerant line parser the inspector rows use. */
-class MeetingMarkersTest {
+class TapeMarkersTest {
 
     @Test
     fun timestampRollsOverAtOneHour() {
-        assertEquals("00:00", formatMeetingTimestamp(0))
-        assertEquals("00:27", formatMeetingTimestamp(27_999))
-        assertEquals("01:05", formatMeetingTimestamp(65_000))
-        assertEquals("59:59", formatMeetingTimestamp(3_599_000))
+        assertEquals("00:00", formatTapeTimestamp(0))
+        assertEquals("00:27", formatTapeTimestamp(27_999))
+        assertEquals("01:05", formatTapeTimestamp(65_000))
+        assertEquals("59:59", formatTapeTimestamp(3_599_000))
         // One hour and above: H:MM:SS, hours not zero-padded.
-        assertEquals("1:00:00", formatMeetingTimestamp(3_600_000))
-        assertEquals("1:01:01", formatMeetingTimestamp(3_661_000))
-        assertEquals("2:30:00", formatMeetingTimestamp(9_000_000))
+        assertEquals("1:00:00", formatTapeTimestamp(3_600_000))
+        assertEquals("1:01:01", formatTapeTimestamp(3_661_000))
+        assertEquals("2:30:00", formatTapeTimestamp(9_000_000))
         // Negative clocks clamp to zero, never render "-" signs.
-        assertEquals("00:00", formatMeetingTimestamp(-5_000))
+        assertEquals("00:00", formatTapeTimestamp(-5_000))
     }
 
     @Test
     fun markerLineRendersStampAndLabel() {
         assertEquals(
             "[01:05] Ship Phase 1",
-            formatMarkerLine(MeetingMarker("m0", 65_000, "Ship Phase 1")),
+            formatMarkerLine(TapeMarker("m0", 65_000, "Ship Phase 1")),
         )
         // Blank labels keep the bare stamp (no trailing space).
         assertEquals(
             "[00:00]",
-            formatMarkerLine(MeetingMarker("m1", 0, "   ")),
+            formatMarkerLine(TapeMarker("m1", 0, "   ")),
         )
     }
 
@@ -40,8 +40,8 @@ class MeetingMarkersTest {
     fun bodyJoinsOneLinePerMarker() {
         val body = formatMarkersBody(
             listOf(
-                MeetingMarker("m0", 65_000, "Ship Phase 1"),
-                MeetingMarker("m1", 3_661_000, "Follow up"),
+                TapeMarker("m0", 65_000, "Ship Phase 1"),
+                TapeMarker("m1", 3_661_000, "Follow up"),
             ),
         )
         assertEquals("[01:05] Ship Phase 1\n[1:01:01] Follow up", body)
@@ -72,9 +72,9 @@ class MeetingMarkersTest {
     @Test
     fun parseRoundTripsFormattedBody() {
         val markers = listOf(
-            MeetingMarker("m0", 0, "Kick-off"),
-            MeetingMarker("m1", 754_000, "Budget review"),
-            MeetingMarker("m2", 7_265_000, "Wrap up"),
+            TapeMarker("m0", 0, "Kick-off"),
+            TapeMarker("m1", 754_000, "Budget review"),
+            TapeMarker("m2", 7_265_000, "Wrap up"),
         )
         val body = formatMarkersBody(markers)
         val reparsed = parseTimestampMarkers(body)

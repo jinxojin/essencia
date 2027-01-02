@@ -35,12 +35,12 @@ use crate::prompt::{
     tape_map_prompt, tape_reduce_prompt,
 };
 use crate::tape::{
-    MeetingMapNotes, MeetingReduceNotes, TAPE_SINGLE_PASS_CHARS, TAPE_TAG, TapeKind,
-    assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
+    TAPE_SINGLE_PASS_CHARS, TAPE_TAG, TapeKind, TapeMapNotes, TapeReduceNotes,
+    assemble_tape_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
     dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
-    markers_for_chunks, merge_map_notes, normalize_tape_title, parse_meeting_map_notes,
-    parse_meeting_reduce_notes, parse_tape_kind_reply, sanitize_tape_tasks,
-    split_transcript_chunks, tape_tags, user_body_markers, user_marker_timestamps_ms,
+    markers_for_chunks, merge_map_notes, normalize_tape_title, parse_tape_kind_reply,
+    parse_tape_map_notes, parse_tape_reduce_notes, sanitize_tape_tasks, split_transcript_chunks,
+    tape_tags, user_body_markers, user_marker_timestamps_ms,
 };
 
 /// AI status label set while a capture is being processed.
@@ -663,15 +663,14 @@ pub fn process_capture_with_hooks(
         // label, else "Tape". The user's body markers stay untouched.
         if transcript.as_deref().is_some_and(is_non_speech_transcript) {
             record_transcribe_error("no_speech".to_owned());
-            return meeting_fallback(input, None, now);
+            return tape_fallback(input, None, now);
         }
-        if let Some(out) = run_meeting_map_reduce(input, backend, transcript.clone(), observer, now)
-        {
+        if let Some(out) = run_tape_map_reduce(input, backend, transcript.clone(), observer, now) {
             return out;
         }
         // Cancelled or every stage failed: keep the honest deterministic
         // result rather than dropping the transcript or the markers.
-        return meeting_fallback(input, transcript, now);
+        return tape_fallback(input, transcript, now);
     }
     // Stage 2 utterance sanitization: with an image attached, a bracket-only
     // audio transcript ("[BLANK_AUDIO]") carries no spoken words, so hand
@@ -784,9 +783,9 @@ pub fn process_capture_with_hooks(
 /// per-chunk summaries, and Reduce merges them into one record — none
 /// needs the full Stage 2 budget, and tight caps keep one verbose reply
 /// from stalling a run that has many calls.
-const MEETING_CLASSIFY_MAX_TOKENS: u32 = 24;
-const MEETING_MAP_MAX_TOKENS: u32 = 384;
-const MEETING_REDUCE_MAX_TOKENS: u32 = 1024;
+const TAPE_CLASSIFY_MAX_TOKENS: u32 = 24;
+const TAPE_MAP_MAX_TOKENS: u32 = 384;
+const TAPE_REDUCE_MAX_TOKENS: u32 = 1024;
 
 /// One Meeting/Tape Mode extraction call (classify, Map, or Reduce): a
 /// single attempt with no automatic retry ladder — a meeting has many
@@ -797,7 +796,7 @@ const MEETING_REDUCE_MAX_TOKENS: u32 = 1024;
 /// the decode deadline), and only an unparseable reply earns one
 /// grammar-enforced retry. `max_tokens_cap` is the per-stage generation
 /// ceiling (applied as `min(configured max_tokens, cap)`).
-fn run_meeting_stage(
+fn run_tape_stage(
     backend: &mut dyn InferenceBackend,
     system_prompt: &str,
     user_text: &str,
@@ -852,7 +851,7 @@ fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> (T
             temperature: 0.0,
             enable_reasoning: false,
             enforce_grammar,
-            max_tokens_cap: Some(MEETING_CLASSIFY_MAX_TOKENS),
+            max_tokens_cap: Some(TAPE_CLASSIFY_MAX_TOKENS),
         }) {
             // Backend failure (timeout, unavailable, rejected): fail open
             // now — retrying a dead engine only doubles the wait.
@@ -873,7 +872,7 @@ fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> (T
 /// output, so the caller can fall back honestly instead of dropping the
 /// transcript. Flow: classify (fail-open) → per-chunk Map with the
 /// user's markers injected as a "Marked moments:" header → Reduce.
-fn run_meeting_map_reduce(
+fn run_tape_map_reduce(
     input: &CapturePipelineInput,
     backend: &mut dyn InferenceBackend,
     transcript: Option<String>,
@@ -931,7 +930,7 @@ fn run_meeting_map_reduce(
 
     // Map: one condensed note per chunk. A single chunk short-circuits
     // straight to Reduce — summarizing a chunk that already fits is waste.
-    let mut notes: Vec<MeetingMapNotes> = Vec::new();
+    let mut notes: Vec<TapeMapNotes> = Vec::new();
     if chunks.len() > 1 {
         for (index, chunk) in chunks.iter().enumerate() {
             if observer.is_cancelled() {
@@ -946,29 +945,29 @@ fn run_meeting_map_reduce(
             // Attempt 1 runs ungrammar'd (Stage 2's fast-path shape): the
             // grammar scan is what pushed a tape Reduce past the decode
             // deadline. Only an unparseable reply buys the grammar retry.
-            let reply = run_meeting_stage(
+            let reply = run_tape_stage(
                 backend,
                 &tape_map_prompt(kind),
                 &chunk_input,
                 temperature,
                 false,
-                Some(MEETING_MAP_MAX_TOKENS),
+                Some(TAPE_MAP_MAX_TOKENS),
             );
             notes.push(match reply {
                 // Backend error or timeout: the chunk keeps its own text.
                 Err(_) => chunk_excerpt_fallback(chunk),
-                Ok(raw) => match parse_meeting_map_notes(&raw) {
+                Ok(raw) => match parse_tape_map_notes(&raw) {
                     Ok(notes) => notes,
                     Err(_) if observer.is_cancelled() => chunk_excerpt_fallback(chunk),
-                    Err(_) => match run_meeting_stage(
+                    Err(_) => match run_tape_stage(
                         backend,
                         &tape_map_prompt(kind),
                         &chunk_input,
                         temperature,
                         true,
-                        Some(MEETING_MAP_MAX_TOKENS),
+                        Some(TAPE_MAP_MAX_TOKENS),
                     ) {
-                        Ok(retry_raw) => parse_meeting_map_notes(&retry_raw)
+                        Ok(retry_raw) => parse_tape_map_notes(&retry_raw)
                             .unwrap_or_else(|_| chunk_excerpt_fallback(chunk)),
                         Err(_) => chunk_excerpt_fallback(chunk),
                     },
@@ -992,7 +991,7 @@ fn run_meeting_map_reduce(
     } else {
         merged.overview.clone()
     };
-    let user_text = meeting_reduce_user_text(&reduce_source, &merged);
+    let user_text = tape_reduce_user_text(&reduce_source, &merged);
     // Reasoning forced off on every tape stage (Map, Reduce, Reduce retry),
     // unlike the single-pass ladder which honours `input.enable_reasoning`:
     // `schema_for_request` attaches the JSON grammar only on
@@ -1008,13 +1007,13 @@ fn run_meeting_map_reduce(
     // the one grammar-enforced retry. `reduce_attempts` is the honest
     // Stage 2 count the debug harness reads.
     let mut reduce_attempts = 1u32;
-    let raw = match run_meeting_stage(
+    let raw = match run_tape_stage(
         backend,
         &tape_reduce_prompt(kind),
         &user_text,
         temperature,
         false,
-        Some(MEETING_REDUCE_MAX_TOKENS),
+        Some(TAPE_REDUCE_MAX_TOKENS),
     ) {
         Err(err) => {
             // Backend failure (a decode timeout above all): the run falls
@@ -1030,23 +1029,23 @@ fn run_meeting_map_reduce(
     // Reduce is the one call whose parse failure sinks the whole run (Map
     // chunks degrade to excerpts individually), so it earns exactly one
     // grammar-enforced retry before the honest fallback.
-    let mut reduce = parse_meeting_reduce_notes(&raw);
+    let mut reduce = parse_tape_reduce_notes(&raw);
     if reduce.is_err() && !observer.is_cancelled() {
         reduce_attempts = 2;
         let retry_user_text = format!(
             "{user_text}\n\nReturn ONLY a single valid JSON object matching the required keys."
         );
-        reduce = match run_meeting_stage(
+        reduce = match run_tape_stage(
             backend,
             &tape_reduce_prompt(kind),
             &retry_user_text,
             temperature,
             true,
-            Some(MEETING_REDUCE_MAX_TOKENS),
+            Some(TAPE_REDUCE_MAX_TOKENS),
         ) {
             Ok(retry_raw) => {
                 last_raw_len = retry_raw.len();
-                parse_meeting_reduce_notes(&retry_raw)
+                parse_tape_reduce_notes(&retry_raw)
             }
             Err(err) => Err(err),
         };
@@ -1077,7 +1076,7 @@ fn run_meeting_map_reduce(
     };
     // Highlights stay clean prose: no raw marker prepending.
     let highlights = dedupe_highlights(&reduce.highlights);
-    let summary = assemble_meeting_summary(
+    let summary = assemble_tape_summary(
         kind,
         &reduce.overview,
         &reduce.key_points,
@@ -1113,7 +1112,7 @@ fn run_meeting_map_reduce(
 /// the raw chunk over; multi-chunk runs hand the merged notes). The
 /// user's markers are no longer injected here (Tape Mode slice 1): they
 /// travel as the per-chunk "Marked moments:" header instead.
-fn meeting_reduce_user_text(source: &str, merged: &MeetingReduceNotes) -> String {
+fn tape_reduce_user_text(source: &str, merged: &TapeReduceNotes) -> String {
     let mut out = String::new();
     out.push_str("Notes:\n");
     if merged.key_points.is_empty() && merged.open_items.is_empty() && merged.tasks.is_empty() {
@@ -1156,7 +1155,7 @@ fn meeting_reduce_user_text(source: &str, merged: &MeetingReduceNotes) -> String
 /// model output. The title derives from the first transcript sentence,
 /// else the first non-marker plain line of the body, else the honest
 /// `"Tape"` label — never a bare `[MM:SS]` marker.
-fn meeting_fallback(
+fn tape_fallback(
     input: &CapturePipelineInput,
     transcript: Option<String>,
     now: NaiveDateTime,

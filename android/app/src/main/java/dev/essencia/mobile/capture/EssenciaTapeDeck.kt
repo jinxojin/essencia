@@ -695,7 +695,7 @@ fun EssenciaTapeDeck(
                     )
                 }
                 Text(
-                    text = formatMeetingTimestamp(elapsedMs),
+                    text = formatTapeTimestamp(elapsedMs),
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.md,
                     fontWeight = FontWeight.Medium,

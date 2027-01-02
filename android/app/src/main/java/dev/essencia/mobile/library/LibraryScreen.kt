@@ -200,7 +200,7 @@ fun LibraryScreen(
     // of these inputs, so a scroll frame never re-runs them.
     val filtered = remember(sourceNotes, filter, collectionId, smartMembers, showMeetings) {
         sourceNotes.filter { note ->
-            (!showMeetings || isMeetingNote(note)) &&
+            (!showMeetings || isTapeNote(note)) &&
                 (filter == null || note.kind == filter) &&
                 (collectionId == null ||
                     note.collectionIds.contains(collectionId) ||
@@ -225,7 +225,7 @@ fun LibraryScreen(
     // relies solely on loaded pages. An unknown count (first load not
     // landed) stays incomplete.
     val meetingsCompleteNow = showMeetings &&
-        meetingsComplete(processor.meetingNoteCount, filtered.size)
+        tapesComplete(processor.meetingNoteCount, filtered.size)
     val browseComplete = membersComplete || meetingsCompleteNow
 
     // Infinite scroll (ADR-0076): fetch the next page when the
@@ -639,7 +639,7 @@ fun LibraryScreen(
                 body = when {
                     showTrash -> "Trashed notes are kept for 30 days in " +
                         "Settings → Storage → Trash."
-                    showMeetings -> "Tap Record a tape below."
+                    showMeetings -> "Tap Start tape below."
                     pickedCollection?.kind == "smart" ->
                         "Captures matching the rule appear here automatically."
                     collectionId != null ->
@@ -760,7 +760,7 @@ fun LibraryScreen(
         // Floating tape entry (ADR-0111 Slice 5, Tape Mode slice 3
         // rebrand; 2026-12-28 on-device handout): shown while the Tape
         // filter view is open — "Open tape" when a session is live (the
-        // sheet reopens onto it), "Record a tape" when idle (the tap
+        // sheet reopens onto it), "Start tape" when idle (the tap
         // autostarts a session the moment the sheet opens). Both land
         // on onOpenMeeting; the sheet owns the Save/Discard chrome, so
         // the single Execute budget lives there, never here. Bottom
@@ -768,7 +768,7 @@ fun LibraryScreen(
         // New/Share.
         if (showMeetings) {
             AdwButton(
-                label = if (meetingSessionActive) "Open tape" else "Record a tape",
+                label = if (meetingSessionActive) "Open tape" else "Start tape",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
@@ -822,7 +822,7 @@ internal fun collectionMembersComplete(
  * `meeting`, case-insensitive so the display filter matches the store's
  * normalized (lowercased) tags either way. Pure — unit-tested.
  */
-internal fun isMeetingNote(note: CaptureFfi): Boolean =
+internal fun isTapeNote(note: CaptureFfi): Boolean =
     note.tags.any { it.equals("tape", ignoreCase = true) ||
         it.equals("meeting", ignoreCase = true) }
 
@@ -834,7 +834,7 @@ internal fun isMeetingNote(note: CaptureFfi): Boolean =
  * so the filter never settles on the first loaded page only. Pure —
  * unit-tested.
  */
-internal fun meetingsComplete(expectedCount: Int?, loadedMatches: Int): Boolean =
+internal fun tapesComplete(expectedCount: Int?, loadedMatches: Int): Boolean =
     expectedCount != null && loadedMatches >= expectedCount
 
 /**

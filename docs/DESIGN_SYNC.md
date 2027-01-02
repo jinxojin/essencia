@@ -426,7 +426,7 @@ read there, never restate from memory).
   capture shortcut pills follow the saved icon pack, and the two Quick
   Settings tiles use 11×11 dot glyphs (capture ring for Capture,
   full-presence cassette shell in `ic_tile_tape.xml` for Tape) with the
-  labels "Capture" and "Record a Tape". Both
+  labels "Capture" and "Start tape". Both
   repos ignore duplicate markers at the same formatted second and disable
   the `+` control when that second is already marked. Every widget tint
   stays a `widget_*` color resource (ADR-0097). No new dependencies,

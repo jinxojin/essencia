@@ -1412,13 +1412,13 @@ fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
     // (ADR-0111, Tape Mode slice 1).
     assert_eq!(
         backend.max_token_caps.first().copied().flatten(),
-        Some(MEETING_CLASSIFY_MAX_TOKENS)
+        Some(TAPE_CLASSIFY_MAX_TOKENS)
     );
     assert!(
         backend.max_token_caps.iter().all(|cap| {
-            *cap == Some(MEETING_CLASSIFY_MAX_TOKENS)
-                || *cap == Some(MEETING_MAP_MAX_TOKENS)
-                || *cap == Some(MEETING_REDUCE_MAX_TOKENS)
+            *cap == Some(TAPE_CLASSIFY_MAX_TOKENS)
+                || *cap == Some(TAPE_MAP_MAX_TOKENS)
+                || *cap == Some(TAPE_REDUCE_MAX_TOKENS)
         }),
         "every Meeting call must carry its per-stage cap"
     );
@@ -1494,7 +1494,7 @@ fn cancelled_meeting_run_falls_back_and_keeps_transcript() {
 }
 
 /// Tape-path no-speech pin: whisper's bracket-only "[BLANK_AUDIO]"
-/// marker (no body markers) must never reach `run_meeting_map_reduce` —
+/// marker (no body markers) must never reach `run_tape_map_reduce` —
 /// the map-reduce path narrates a fabricated meeting summary from it.
 /// Zero LLM calls (only the transcription ran), the honest "no_speech"
 /// telemetry class, and the deterministic tape fallback: canonical
@@ -1708,9 +1708,9 @@ fn reduce_parse_failure_retries_once_with_grammar() {
     assert_eq!(
         backend.max_token_caps,
         vec![
-            Some(MEETING_CLASSIFY_MAX_TOKENS),
-            Some(MEETING_REDUCE_MAX_TOKENS),
-            Some(MEETING_REDUCE_MAX_TOKENS),
+            Some(TAPE_CLASSIFY_MAX_TOKENS),
+            Some(TAPE_REDUCE_MAX_TOKENS),
+            Some(TAPE_REDUCE_MAX_TOKENS),
         ]
     );
     // The canonical tag leads; the model's own tag follows.

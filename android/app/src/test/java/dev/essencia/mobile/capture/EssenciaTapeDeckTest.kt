@@ -370,8 +370,8 @@ class EssenciaTapeDeckTest {
 
         val slots = tapeMarkerRowSlots(
             listOf(
-                MeetingMarker("m0", 8_000, ""),
-                MeetingMarker("m1", 19_000, "ignored label"),
+                TapeMarker("m0", 8_000, ""),
+                TapeMarker("m1", 19_000, "ignored label"),
             ),
         )
         assertEquals(3, slots.size)
@@ -386,7 +386,7 @@ class EssenciaTapeDeckTest {
 
     @Test
     fun canAddTapeMarkerBlocksDuplicateSecondsAndInactiveSessions() {
-        val existing = listOf(MeetingMarker("m0", 5_000, ""))
+        val existing = listOf(TapeMarker("m0", 5_000, ""))
         assertFalse(canAddTapeMarker(active = false, elapsedMs = 0L, markers = emptyList()))
         assertTrue(canAddTapeMarker(active = true, elapsedMs = 4_999L, markers = existing))
         assertFalse(canAddTapeMarker(active = true, elapsedMs = 5_000L, markers = existing))

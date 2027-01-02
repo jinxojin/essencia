@@ -163,7 +163,7 @@ where
 /// One Map stage result: the condensed notes for a single chunk.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-pub struct MeetingMapNotes {
+pub struct TapeMapNotes {
     /// What this chunk covered.
     #[serde(deserialize_with = "deserialize_null_string")]
     pub summary: String,
@@ -343,7 +343,7 @@ fn repair_unquoted_array_items(input: &str) -> String {
 /// Parses one Map reply. A reply with no JSON object is an error so the
 /// caller can fall back to a raw excerpt of the chunk instead of silently
 /// contributing nothing.
-pub fn parse_meeting_map_notes(raw: &str) -> Result<MeetingMapNotes, InferenceError> {
+pub fn parse_tape_map_notes(raw: &str) -> Result<TapeMapNotes, InferenceError> {
     let candidate = crate::extraction::extract_json_object(raw).ok_or_else(|| {
         InferenceError::Parse("no JSON object found in the meeting map output".to_owned())
     })?;
@@ -358,7 +358,7 @@ pub fn parse_meeting_map_notes(raw: &str) -> Result<MeetingMapNotes, InferenceEr
 /// Reduce stage result: the merged meeting record.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-pub struct MeetingReduceNotes {
+pub struct TapeReduceNotes {
     /// Short name for the meeting.
     #[serde(deserialize_with = "deserialize_null_string")]
     pub title: String,
@@ -388,7 +388,7 @@ pub struct MeetingReduceNotes {
 
 /// Parses the Reduce reply with the same tolerant JSON extraction as the
 /// Map stage.
-pub fn parse_meeting_reduce_notes(raw: &str) -> Result<MeetingReduceNotes, InferenceError> {
+pub fn parse_tape_reduce_notes(raw: &str) -> Result<TapeReduceNotes, InferenceError> {
     let candidate = crate::extraction::extract_json_object(raw).ok_or_else(|| {
         InferenceError::Parse("no JSON object found in the meeting reduce output".to_owned())
     })?;
@@ -431,15 +431,9 @@ pub fn tape_tags(model_tags: &[String]) -> Vec<String> {
     tags
 }
 
-/// Backward-compat alias for [`tape_tags`] (Phase 1 name): the canonical
-/// `tape` tag leads the list either way.
-pub fn meeting_tags(model_tags: &[String]) -> Vec<String> {
-    tape_tags(model_tags)
-}
-
 /// Hard cap on Tape Mode extracted tasks after sanitization and dedup.
 pub const MAX_TAPE_TASKS: usize = 8;
-/// Per-section bullet caps inside [`assemble_meeting_summary`].
+/// Per-section bullet caps inside [`assemble_tape_summary`].
 const MAX_SUMMARY_KEY_POINTS: usize = 8;
 const MAX_SUMMARY_OPEN_ITEMS: usize = 5;
 const MAX_SUMMARY_HIGHLIGHTS: usize = 5;
@@ -629,7 +623,7 @@ pub fn normalize_tape_title(raw: &str) -> String {
     }
 }
 
-pub fn assemble_meeting_summary(
+pub fn assemble_tape_summary(
     kind: TapeKind,
     overview: &str,
     key_points: &[String],
@@ -1014,7 +1008,7 @@ pub fn sanitize_tape_tasks(
 /// Merges the per-chunk Map notes into one Reduce input: every chunk's
 /// summary, decisions, open items, and tasks in chunk order, deduplicated
 /// on the normalized line so repeated seams do not triple-list.
-pub fn merge_map_notes(notes: &[MeetingMapNotes]) -> MeetingReduceNotes {
+pub fn merge_map_notes(notes: &[TapeMapNotes]) -> TapeReduceNotes {
     let mut key_points: Vec<String> = Vec::new();
     let mut open_items: Vec<String> = Vec::new();
     let highlights: Vec<String> = Vec::new();
@@ -1037,7 +1031,7 @@ pub fn merge_map_notes(notes: &[MeetingMapNotes]) -> MeetingReduceNotes {
         }
         tasks.extend_from_slice(&note.tasks);
     }
-    MeetingReduceNotes {
+    TapeReduceNotes {
         title: String::new(),
         overview: overview_parts.join(" "),
         key_points,

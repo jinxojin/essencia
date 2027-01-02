@@ -218,10 +218,10 @@ default, and tapping an active kind pill toggles it off.
   with All/kind/Collections/Trash) and filters the invariant tape tag
   (canonical `tape`, legacy `meeting` read-compat, Tape Mode slice 3);
   its badge carries the workspace-wide `meetingNoteCount` (both
-  spellings) and `meetingsComplete` stops pagination on the store
+  spellings) and `tapesComplete` stops pagination on the store
   count, never loaded
   pages. A floating Secondary button (BottomCenter, `xxxl + lg` bottom
-  inset) reads **Open tape** while a session runs, **Record a tape**
+  inset) reads **Open tape** while a session runs, **Start tape**
   when idle — both open the sheet, and the idle tap arms the
   sheet's one-shot autostart so the session begins the moment the sheet
   opens (ADR-0111 Slice 5 + 2026-12-28 handout; the home stays

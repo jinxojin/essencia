@@ -104,11 +104,11 @@ import dev.essencia.mobile.components.horizontalBleed
 import dev.essencia.mobile.components.horizontalScrollEdgeFade
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.components.sanitizeTransportError
-import dev.essencia.mobile.capture.MeetingMarker
+import dev.essencia.mobile.capture.TapeMarker
 import dev.essencia.mobile.capture.TapeSpeakerDiarizer
 import dev.essencia.mobile.capture.bodyWithoutMarkerLines
 import dev.essencia.mobile.capture.encodeEmbeddingBytes
-import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.capture.formatTapeTimestamp
 import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.home.ProcessEngineAvailability
 import dev.essencia.mobile.home.ProcessOverride
@@ -252,8 +252,8 @@ internal fun inspectorShowsMarkers(
  * (ADR-0111 invariant 1). Mirrors the duplicate-second guard both repos
  * apply at record time. Pure — JVM-tested.
  */
-internal fun inspectorDisplayMarkers(body: String): List<MeetingMarker> =
-    parseTimestampMarkers(body).distinctBy { formatMeetingTimestamp(it.timestampMs) }
+internal fun inspectorDisplayMarkers(body: String): List<TapeMarker> =
+    parseTimestampMarkers(body).distinctBy { formatTapeTimestamp(it.timestampMs) }
 
 /**
  * Pure display contract for the inspector processing telemetry strip
@@ -725,7 +725,7 @@ fun CaptureInspectorSheet(
     // the Ask body floors at 380.dp before Overview ever measures.
     var stableBodyHeightPx by remember(note.id) { mutableIntStateOf(0) }
     var activeMarkerStamp by remember(note.id) { mutableStateOf<String?>(null) }
-    var labelMarker by remember(note.id) { mutableStateOf<MeetingMarker?>(null) }
+    var labelMarker by remember(note.id) { mutableStateOf<TapeMarker?>(null) }
     var labelDraft by remember(note.id) { mutableStateOf("") }
     var askDraft by remember(note.id) { mutableStateOf("") }
     // Tape speaker strip (ADR-0112 Slice 3): segments load per note from
@@ -1557,7 +1557,7 @@ fun CaptureInspectorSheet(
                                 verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                             ) {
                                 meetingMarkers.forEach { marker ->
-                                    val stamp = formatMeetingTimestamp(marker.timestampMs)
+                                    val stamp = formatTapeTimestamp(marker.timestampMs)
                                     EssenciaPill(
                                         // Bare marker reads '00:29', labeled
                                         // marker reads '00:29 · Callback'
@@ -2456,7 +2456,7 @@ fun CaptureInspectorSheet(
                     )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                     Text(
-                        text = "[${formatMeetingTimestamp(marker.timestampMs)}]",
+                        text = "[${formatTapeTimestamp(marker.timestampMs)}]",
                         color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,

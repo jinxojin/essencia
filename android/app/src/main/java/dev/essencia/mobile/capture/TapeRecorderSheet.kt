@@ -90,12 +90,12 @@ data class TapeMarkerSlot(val isAddControl: Boolean, val stamp: String?)
  * (Tape Mode slice 3 — no inline relabel editor, no labels to edit).
  * Pure — JVM-tested.
  */
-fun tapeMarkerRowSlots(markers: List<MeetingMarker>): List<TapeMarkerSlot> =
+fun tapeMarkerRowSlots(markers: List<TapeMarker>): List<TapeMarkerSlot> =
     listOf(TapeMarkerSlot(isAddControl = true, stamp = null)) +
         markers.map {
             TapeMarkerSlot(
                 isAddControl = false,
-                stamp = formatMeetingTimestamp(it.timestampMs),
+                stamp = formatTapeTimestamp(it.timestampMs),
             )
         }
 
@@ -107,11 +107,11 @@ fun tapeMarkerRowSlots(markers: List<MeetingMarker>): List<TapeMarkerSlot> =
 fun canAddTapeMarker(
     active: Boolean,
     elapsedMs: Long,
-    markers: List<MeetingMarker>,
+    markers: List<TapeMarker>,
 ): Boolean {
     if (!active) return false
-    val stamp = formatMeetingTimestamp(elapsedMs)
-    return markers.none { formatMeetingTimestamp(it.timestampMs) == stamp }
+    val stamp = formatTapeTimestamp(elapsedMs)
+    return markers.none { formatTapeTimestamp(it.timestampMs) == stamp }
 }
 
 /**
@@ -220,7 +220,7 @@ fun TapeRecorderSheet(
             // it never dangles in state or on disk for a later fresh
             // recording.
             MeetingRecorderService.noteStartError(
-                "Microphone permission is required to record a tape.",
+                "Allow microphone access to start a tape.",
             )
             if (!seed.isNullOrBlank()) {
                 scope.launch(Dispatchers.IO) { runCatching { File(seed).delete() } }
@@ -319,7 +319,7 @@ fun TapeRecorderSheet(
             if (!active) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 AdwButton(
-                    label = "Start recording",
+                    label = "Start tape",
                     modifier = Modifier.fillMaxWidth(),
                     variant = EssenciaButtonVariant.Execute,
                     onClick = {

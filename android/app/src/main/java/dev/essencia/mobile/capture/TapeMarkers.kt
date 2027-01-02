@@ -8,7 +8,7 @@ package dev.essencia.mobile.capture
  */
 
 /** One highlight marker: a timestamp into the recording plus a label. */
-data class MeetingMarker(
+data class TapeMarker(
     val id: String,
     val timestampMs: Long,
     val label: String,
@@ -18,7 +18,7 @@ data class MeetingMarker(
  * Marker timestamp label: `MM:SS` below one hour, `H:MM:SS` at one hour
  * and above (hours are not zero-padded, minutes and seconds are).
  */
-fun formatMeetingTimestamp(ms: Long): String {
+fun formatTapeTimestamp(ms: Long): String {
     val totalSeconds = ms.coerceAtLeast(0L) / 1000
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
@@ -31,8 +31,8 @@ fun formatMeetingTimestamp(ms: Long): String {
 }
 
 /** One sidecar line: `[MM:SS] label` (the label alone when blank). */
-fun formatMarkerLine(marker: MeetingMarker): String {
-    val stamp = "[${formatMeetingTimestamp(marker.timestampMs)}]"
+fun formatMarkerLine(marker: TapeMarker): String {
+    val stamp = "[${formatTapeTimestamp(marker.timestampMs)}]"
     return if (marker.label.isBlank()) stamp else "$stamp ${marker.label.trim()}"
 }
 
@@ -41,7 +41,7 @@ fun formatMarkerLine(marker: MeetingMarker): String {
  * This is the user's marker block the AI pass must never overwrite
  * (ADR-0111 invariant 1).
  */
-fun formatMarkersBody(markers: List<MeetingMarker>): String =
+fun formatMarkersBody(markers: List<TapeMarker>): String =
     markers.joinToString("\n", transform = ::formatMarkerLine)
 
 /** `[MM:SS]` or `[H:MM:SS]` at the start of a trimmed line, then the label. */
@@ -65,8 +65,8 @@ fun bodyWithoutMarkerLines(body: String): String =
  * Lines that do not start with a bracketed timestamp are skipped; ids
  * are positional (`m<line index>`) so a list key stays stable per body.
  */
-fun parseTimestampMarkers(body: String): List<MeetingMarker> {
-    val markers = mutableListOf<MeetingMarker>()
+fun parseTimestampMarkers(body: String): List<TapeMarker> {
+    val markers = mutableListOf<TapeMarker>()
     body.lineSequence().forEachIndexed { index, rawLine ->
         val line = rawLine.trim()
         if (line.isEmpty()) return@forEachIndexed
@@ -77,7 +77,7 @@ fun parseTimestampMarkers(body: String): List<MeetingMarker> {
             2 -> (parts[0] * 60 + parts[1]) * 1000L
             else -> return@forEachIndexed
         }
-        markers += MeetingMarker(
+        markers += TapeMarker(
             id = "m$index",
             timestampMs = timestampMs,
             label = match.groupValues[2].trim(),

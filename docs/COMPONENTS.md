@@ -581,15 +581,15 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   tapping an active kind pill toggles it off. The empty state offers a
   **Show all** CTA that clears the active kind filter. The `Tape` pill
   matches `note.tags` containing the canonical `tape` or the legacy
-  `meeting` tag, case-insensitively (`isMeetingNote`). The badge count is
+  `meeting` tag, case-insensitively (`isTapeNote`). The badge count is
   the workspace-wide
   `processor.meetingNoteCount` (core `meeting_capture_count` over both
   spellings through `count_captures_with_tags`, no migration), and
-  `meetingsComplete` stops pagination once the loaded
+  `tapesComplete` stops pagination once the loaded
   pages match it — never loaded-page counts alone. The empty state reads
-  "No tapes yet" / "Tap Record a tape below."; a floating
+  "No tapes yet" / "Tap Start tape below."; a floating
   Secondary `AdwButton` at BottomCenter (bottom inset `xxxl + lg`)
-  reads **Open tape** while a session is live, **Record a tape**
+  reads **Open tape** while a session is live, **Start tape**
   when idle, and both open `TapeRecorderSheet` — the idle tap arms
   the sheet's one-shot autostart so the session begins the moment the
   sheet opens (2026-12-28 on-device handout; the sheet owns the single

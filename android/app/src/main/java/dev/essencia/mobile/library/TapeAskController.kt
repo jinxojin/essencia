@@ -1,7 +1,7 @@
 package dev.essencia.mobile.library
 
 import androidx.compose.runtime.Stable
-import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.capture.formatTapeTimestamp
 import dev.essencia.mobile.search.AskTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -89,7 +89,7 @@ fun resolveTapeCitationChips(
     val matched = byStartSecond ?: byContainment ?: segments
         .filter { seg -> abs(seg.startMs.toLong() - ms) <= TAPE_CITATION_SPEAKER_TOLERANCE_MS }
         .minByOrNull { seg -> abs(seg.startMs.toLong() - ms) }
-    val stamp = formatMeetingTimestamp(ms)
+    val stamp = formatTapeTimestamp(ms)
     val speaker = matched?.speakerLabel?.trim().orEmpty()
     val label = if (speaker.isNotEmpty()) "$speaker · $stamp" else stamp
     TapeCitationChip(timestampMs = ms, label = label)

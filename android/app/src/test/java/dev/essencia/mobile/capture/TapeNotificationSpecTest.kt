@@ -18,7 +18,7 @@ class TapeNotificationSpecTest {
 
     @Test
     fun startingDisablesChronometerAndShowWhen() {
-        val spec = meetingNotificationSpec(
+        val spec = tapeNotificationSpec(
             starting = true,
             paused = false,
             elapsedMs = 0L,
@@ -35,7 +35,7 @@ class TapeNotificationSpecTest {
     fun activeRecordingTicksWithRebasedChronometer() {
         // Seeded start (~5 s of audio already on disk): the chronometer
         // must begin at 00:05, so whenMs is the wall-clock rebase.
-        val spec = meetingNotificationSpec(
+        val spec = tapeNotificationSpec(
             starting = false,
             paused = false,
             elapsedMs = 5_000L,
@@ -55,21 +55,21 @@ class TapeNotificationSpecTest {
     fun markerCountsFormatCleanly() {
         assertEquals(
             "",
-            meetingNotificationSpec(
+            tapeNotificationSpec(
                 starting = false, paused = false, elapsedMs = 0L,
                 markerCount = 0, nowWallMs = 1_000_000L,
             ).contentText,
         )
         assertEquals(
             "1 marker",
-            meetingNotificationSpec(
+            tapeNotificationSpec(
                 starting = false, paused = false, elapsedMs = 0L,
                 markerCount = 1, nowWallMs = 1_000_000L,
             ).contentText,
         )
         assertEquals(
             "3 markers",
-            meetingNotificationSpec(
+            tapeNotificationSpec(
                 starting = false, paused = false, elapsedMs = 0L,
                 markerCount = 3, nowWallMs = 1_000_000L,
             ).contentText,
@@ -78,7 +78,7 @@ class TapeNotificationSpecTest {
 
     @Test
     fun pausedFreezesTheTimerAndHidesTheChronometer() {
-        val spec = meetingNotificationSpec(
+        val spec = tapeNotificationSpec(
             starting = false,
             paused = true,
             elapsedMs = 90_000L,
@@ -93,7 +93,7 @@ class TapeNotificationSpecTest {
 
     @Test
     fun pausedKeepsTheMarkerSuffix() {
-        val spec = meetingNotificationSpec(
+        val spec = tapeNotificationSpec(
             starting = false,
             paused = true,
             elapsedMs = 90_000L,
@@ -110,7 +110,7 @@ class TapeNotificationSpecTest {
         // 2026-12-30 routing handout: the notification tap opens the
         // meeting mode on a fresh/cleared task, and the request code is
         // pinned so a future deep-link cannot collide with it.
-        val spec = meetingOpenActivitySpec()
+        val spec = tapeOpenActivitySpec()
         assertEquals(4, spec.requestCode)
         assertEquals(EssenciaActivity.EXTRA_MODE, spec.modeExtra)
         assertEquals(
@@ -129,7 +129,7 @@ class TapeNotificationSpecTest {
             SyncService.OPEN_ACTIVITY_REQUEST_CODE,
             TaskReminderScheduler.OPEN_ACTIVITY_REQUEST_CODE,
             LocalApiService.OPEN_ACTIVITY_REQUEST_CODE,
-            meetingOpenActivitySpec().requestCode,
+            tapeOpenActivitySpec().requestCode,
             MeetingTileService.OPEN_ACTIVITY_REQUEST_CODE,
         )
         assertEquals(listOf(0, 1, 2, 3, 4, 5), codes)

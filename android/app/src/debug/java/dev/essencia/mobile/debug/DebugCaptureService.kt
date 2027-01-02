@@ -799,7 +799,7 @@ class DebugCaptureService : Service() {
           *  accepts `[01:20] Budget` and `1:20 Budget` alike, renders each
           *  marker as one newline-joined line with the recorder's stamp
           *  shape (`MM:SS`, `H:MM:SS` at one hour and above — same rule as
-          *  `formatMeetingTimestamp`), keeps the stamp alone when the label
+          *  `formatTapeTimestamp`), keeps the stamp alone when the label
           *  is blank, and skips anything that is not a stamp. Pure — JVM
           *  unit-tested. */
         internal fun formatMarkersBody(raw: String?): String {

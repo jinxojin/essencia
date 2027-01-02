@@ -19,7 +19,7 @@ import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.R
 import dev.essencia.mobile.capture.MeetingRecorderController
 import dev.essencia.mobile.capture.MeetingRecorderService
-import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.capture.formatTapeTimestamp
 import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.UiIcon
@@ -122,7 +122,7 @@ internal fun meetingWidgetTimerColorRes(paused: Boolean): Int =
     if (paused) R.color.widget_muted else R.color.widget_title
 
 /** The timer readout text: tabular `MM:SS`, nothing else. */
-internal fun meetingTimerLabel(elapsedMs: Long): String = formatMeetingTimestamp(elapsedMs)
+internal fun meetingTimerLabel(elapsedMs: Long): String = formatTapeTimestamp(elapsedMs)
 
 /**
  * Widget glyphs that follow the saved icon pack (2026-12-29 polish):
