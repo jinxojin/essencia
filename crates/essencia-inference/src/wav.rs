@@ -8,7 +8,8 @@
 //!
 //! [`WavChunkReader`] decodes 30 s windows (2 s overlap) straight off
 //! disk with bounded peak memory: a whole meeting recording never has to
-//! fit in RAM as PCM.
+//! fit in RAM as PCM. Both readers share one sample-decode helper, so an
+//! encoding decodes identically on either path.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -38,6 +39,34 @@ fn io(message: impl Into<String>) -> InferenceError {
     InferenceError::Io(message.into())
 }
 
+/// Bytes per sample for a supported encoding, or `None` for one this
+/// reader rejects. Single owner for the whole-file decoder and
+/// [`read_wav_info`] so the two parsers cannot disagree on support.
+fn sample_frame_bytes(audio_format: u16, bits_per_sample: u16) -> Option<usize> {
+    match (audio_format, bits_per_sample) {
+        (1, 16) => Some(2),
+        (3, 32) => Some(4),
+        (1, 8) => Some(1),
+        _ => None,
+    }
+}
+
+/// Decodes one sample of a supported encoding (see
+/// [`sample_frame_bytes`]) from its little-endian bytes to f32. Shared
+/// by the whole-file decoder and [`WavChunkReader`] so both paths
+/// produce identical samples for the same file. `bytes` must hold at
+/// least the encoding's frame size; callers validate the encoding and
+/// frame bounds before decoding.
+fn decode_sample(audio_format: u16, bits_per_sample: u16, bytes: &[u8]) -> f32 {
+    match (audio_format, bits_per_sample) {
+        (1, 16) => f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32768.0,
+        (3, 32) => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        // 8-bit PCM is unsigned: 128 is silence, so subtract it in f32 —
+        // subtracting in u8 underflows for every below-silence sample.
+        _ => (f32::from(bytes[0]) - 128.0) / 128.0,
+    }
+}
+
 /// Reads a WAV file from disk and decodes it to 16 kHz mono f32.
 pub fn read_wav_16k_mono(path: &str) -> Result<Vec<f32>, InferenceError> {
     let bytes = std::fs::read(path)
@@ -58,7 +87,9 @@ pub fn decode_wav_to_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, InferenceError> 
     let mut data: Option<&[u8]> = None;
 
     let mut offset = 12usize;
-    while offset + 8 <= bytes.len() {
+    // Saturating subtraction: a corrupt chunk size can saturate `offset`
+    // to usize::MAX below, and `offset + 8` would then overflow.
+    while bytes.len().saturating_sub(offset) >= 8 {
         let id = &bytes[offset..offset + 4];
         let size = u32::from_le_bytes([
             bytes[offset + 4],
@@ -79,11 +110,19 @@ pub fn decode_wav_to_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, InferenceError> 
                 sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
                 bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
             }
+            // A declared size of 0 (unpatched streaming writer) means the
+            // payload runs to end of file, as in `read_wav_info`; nothing
+            // after it is a chunk header, so stop walking here.
+            b"data" if size == 0 => {
+                data = Some(&bytes[body_start..]);
+                break;
+            }
             b"data" => data = Some(&bytes[body_start..body_end]),
             _ => {}
         }
-        // Chunks are word-aligned (padded to even sizes).
-        offset = body_start + size + (size % 2);
+        // Chunks are word-aligned (padded to even sizes). Saturating so
+        // a corrupt size near u32::MAX cannot overflow usize on 32-bit.
+        offset = body_start.saturating_add(size).saturating_add(size % 2);
     }
 
     let data = data.ok_or_else(|| io("WAV file has no data chunk"))?;
@@ -91,15 +130,10 @@ pub fn decode_wav_to_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, InferenceError> 
         return Err(io("WAV file has no fmt chunk"));
     }
     let channels = channels as usize;
-    let frame_bytes = match (audio_format, bits_per_sample) {
-        (1, 16) => 2,
-        (3, 32) => 4,
-        (1, 8) => 1,
-        _ => {
-            return Err(InferenceError::Unavailable(format!(
-                "unsupported WAV encoding (format {audio_format}, {bits_per_sample}-bit)"
-            )));
-        }
+    let Some(frame_bytes) = sample_frame_bytes(audio_format, bits_per_sample) else {
+        return Err(InferenceError::Unavailable(format!(
+            "unsupported WAV encoding (format {audio_format}, {bits_per_sample}-bit)"
+        )));
     };
     let frames = data.len() / (frame_bytes * channels);
     if frames == 0 {
@@ -111,15 +145,7 @@ pub fn decode_wav_to_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, InferenceError> 
         let mut sum = 0.0f32;
         for channel in 0..channels {
             let at = base + channel * frame_bytes;
-            let value = match (audio_format, bits_per_sample) {
-                (1, 16) => {
-                    let raw = i16::from_le_bytes([data[at], data[at + 1]]);
-                    f32::from(raw) / 32768.0
-                }
-                (3, 32) => f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]),
-                _ => f32::from(data[at] - 128) / 128.0,
-            };
-            sum += value;
+            sum += decode_sample(audio_format, bits_per_sample, &data[at..at + frame_bytes]);
         }
         mono.push(sum / channels as f32);
     }
@@ -128,7 +154,12 @@ pub fn decode_wav_to_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, InferenceError> 
 
 /// Linear-interpolation resampler (adequate for speech-to-text; the
 /// recorder contract is already 16 kHz, so this is a safety path).
+/// A zero rate on either side is not a decodable stream, so it yields
+/// no samples instead of dividing by zero.
 pub fn resample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+    if from_rate == 0 || to_rate == 0 {
+        return Vec::new();
+    }
     if from_rate == to_rate || samples.len() < 2 {
         return samples.to_vec();
     }
@@ -275,15 +306,10 @@ pub fn read_wav_info(path: &str) -> Result<WavInfo, InferenceError> {
     if channels == 0 || sample_rate == 0 {
         return Err(io("WAV file has no fmt chunk"));
     }
-    let frame_bytes = match (audio_format, bits_per_sample) {
-        (1, 16) => 2,
-        (3, 32) => 4,
-        (1, 8) => 1,
-        _ => {
-            return Err(InferenceError::Unavailable(format!(
-                "unsupported WAV encoding (format {audio_format}, {bits_per_sample}-bit)"
-            )));
-        }
+    let Some(frame_bytes) = sample_frame_bytes(audio_format, bits_per_sample) else {
+        return Err(InferenceError::Unavailable(format!(
+            "unsupported WAV encoding (format {audio_format}, {bits_per_sample}-bit)"
+        )));
     };
     let remainder = file_len.saturating_sub(data_offset);
     // A declared size of 0 (unpatched streaming writer) or one that runs
@@ -449,8 +475,8 @@ impl WavChunkReader {
         out.reserve(frames);
         for frame in 0..frames {
             let at = frame * 2;
-            let raw = i16::from_le_bytes([self.scratch[at], self.scratch[at + 1]]);
-            out.push(f32::from(raw) / 32768.0);
+            // Fast path is PCM16 by construction (`fast_path` gate).
+            out.push(decode_sample(1, 16, &self.scratch[at..at + 2]));
         }
         Ok(())
     }
@@ -510,24 +536,11 @@ impl WavChunkReader {
                     let mut sum = 0.0f32;
                     for channel in 0..channels {
                         let at = frame_at + channel * frame_bytes;
-                        let value = match (self.info.audio_format, self.info.bits_per_sample) {
-                            (1, 16) => {
-                                let raw =
-                                    i16::from_le_bytes([self.scratch[at], self.scratch[at + 1]]);
-                                f32::from(raw) / 32768.0
-                            }
-                            (3, 32) => f32::from_le_bytes([
-                                self.scratch[at],
-                                self.scratch[at + 1],
-                                self.scratch[at + 2],
-                                self.scratch[at + 3],
-                            ]),
-                            // 8-bit PCM is unsigned: 128 is silence, so
-                            // subtract it first or low amplitudes clamp
-                            // to zero instead of going negative.
-                            _ => (f32::from(self.scratch[at]) - 128.0) / 128.0,
-                        };
-                        sum += value;
+                        sum += decode_sample(
+                            self.info.audio_format,
+                            self.info.bits_per_sample,
+                            &self.scratch[at..at + frame_bytes],
+                        );
                     }
                     pending.push(sum / channels as f32);
                 }
@@ -608,6 +621,84 @@ mod tests {
         let decoded = decode_wav_to_16k_mono(&bytes).expect("decode");
         assert!((decoded[0] - 0.25).abs() < 1e-6);
         assert!((decoded[1] + 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pcm8_decodes_signed_below_silence() {
+        // 8-bit PCM is unsigned: 128 is silence, so bytes below it are
+        // negative amplitudes. The old whole-file decode subtracted 128
+        // in u8 and underflowed (panic in debug, wrap in release); the
+        // chunk reader's signed decode is pinned separately by
+        // `chunk_reader_decodes_pcm8_signed`, and both now share
+        // `decode_sample`.
+        let raw = [0u8, 64, 128, 192, 255];
+        let mut bytes = wav_header(1, 1, 16_000, 8, raw.len());
+        bytes.extend_from_slice(&raw);
+        let decoded = decode_wav_to_16k_mono(&bytes).expect("decode");
+        assert_eq!(decoded.len(), raw.len());
+        let expected = [-1.0f32, -0.5, 0.0, 0.5, 127.0 / 128.0];
+        for (value, want) in decoded.iter().zip(expected) {
+            assert!((value - want).abs() < 1e-6, "got {value}, want {want}");
+        }
+    }
+
+    #[test]
+    fn declared_zero_data_size_decodes_to_end_of_file() {
+        // Streaming recorders often leave the `data` size at 0 (never
+        // patched); `read_wav_info` falls back to the file remainder and
+        // the whole-file decoder must agree instead of erroring with
+        // "no audio frames".
+        let samples: Vec<i16> = vec![0, 16384, -16384, 32767];
+        let mut bytes = wav_header(1, 1, 16_000, 16, 0);
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let decoded = decode_wav_to_16k_mono(&bytes).expect("decode");
+        assert_eq!(decoded.len(), samples.len());
+        assert!((decoded[1] - 0.5).abs() < 1e-6);
+        assert!((decoded[2] + 0.5).abs() < 1e-6);
+        assert!((decoded[3] - 32767.0 / 32768.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn odd_sized_junk_chunk_before_data_decodes() {
+        // Chunks are word-aligned: an odd-sized JUNK chunk carries one
+        // pad byte the walk must skip or it lands mid-header and never
+        // finds `data`. (`read_wav_info` has the same case pinned by
+        // `read_wav_info_skips_odd_sized_junk_chunk_with_pad_byte`.)
+        let samples: Vec<i16> = vec![0, 16384, -16384, 8192];
+        let junk_payload = b"hello"; // odd length (5) -> 1 pad byte
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // RIFF size ignored
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"JUNK");
+        bytes.extend_from_slice(&(junk_payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(junk_payload);
+        bytes.push(0); // word-alignment pad byte
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&((samples.len() * 2) as u32).to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let decoded = decode_wav_to_16k_mono(&bytes).expect("decode");
+        assert_eq!(decoded.len(), samples.len());
+        assert!((decoded[1] - 0.5).abs() < 1e-6);
+        assert!((decoded[3] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn resample_zero_rates_yield_no_samples() {
+        assert!(resample(&[0.0, 1.0], 0, 16_000).is_empty());
+        assert!(resample(&[0.0, 1.0], 16_000, 0).is_empty());
+        assert!(resample(&[0.0, 1.0], 0, 0).is_empty());
     }
 
     #[test]
