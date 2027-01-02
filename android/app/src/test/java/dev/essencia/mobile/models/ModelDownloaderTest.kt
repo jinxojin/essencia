@@ -285,6 +285,119 @@ class ModelDownloaderTest {
         }
     }
 
+    @Test
+    fun oversizeStreamAbortsMidDownloadAndDiscardsPart() {
+        // The server sends one chunk past the catalog size, then
+        // holds the socket open without the terminating chunk: the
+        // client must abort on the oversize chunk, not wait for EOF
+        // (waiting would surface as a network failure once the
+        // server gives up and closes, not a size mismatch).
+        val dir = newTempDir()
+        val dest = File(dir, "model.gguf")
+        val part = File(dir, "model.gguf.part")
+        val oversize = payload + ByteArray(64)
+        val (server, worker) = startServer { socketServer ->
+            val socket = socketServer.accept()
+            readRequestHead(socket)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                .toByteArray(Charsets.US_ASCII))
+            out.write(Integer.toHexString(oversize.size).toByteArray(Charsets.US_ASCII))
+            out.write("\r\n".toByteArray(Charsets.US_ASCII))
+            out.write(oversize)
+            out.write("\r\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            // Hold open until the client aborts (read returns -1 /
+            // throws) or a generous timeout lets the test fail.
+            socket.soTimeout = 10_000
+            runCatching { socket.getInputStream().read() }
+            socket.close()
+        }
+        val url = "http://127.0.0.1:${server.localPort}/model.gguf"
+        try {
+            var maxProgress = 0L
+            val failure = assertThrows(ModelDownloadException::class.java) {
+                ModelDownloader.download(
+                    url, dest, payloadSha, payload.size.toLong(),
+                    onProgress = { downloaded, _ ->
+                        if (downloaded > maxProgress) maxProgress = downloaded
+                    },
+                    urlValidator = allowLocalHttp,
+                )
+            }
+            assertTrue(
+                "message must name the size mismatch, was: ${failure.message}",
+                failure.message!!.startsWith("download size mismatch"),
+            )
+            assertTrue(
+                "progress must never pass the expected size, was: $maxProgress",
+                maxProgress <= payload.size,
+            )
+            assertFalse("an oversize download must not land at the destination", dest.exists())
+            assertFalse("an oversize download must not leave a .part", part.exists())
+        } finally {
+            runCatching { server.close() }
+            worker.join(5_000)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resumeWithMismatchedContentRangeDiscardsPart() {
+        // A 206 that restarts at byte 0 instead of continuing the
+        // retained `.part` would splice wrong bytes onto it: abort
+        // and discard, so the next attempt starts from zero.
+        val dir = newTempDir()
+        val dest = File(dir, "model.gguf")
+        val part = File(dir, "model.gguf.part")
+        part.writeBytes(payload.copyOfRange(0, 64))
+        val (server, worker) = startServer { socketServer ->
+            val socket = socketServer.accept()
+            readRequestHead(socket)
+            val out = socket.getOutputStream()
+            out.write(
+                ("HTTP/1.1 206 Partial Content\r\n" +
+                    "Content-Range: bytes 0-${payload.size - 1}/${payload.size}\r\n" +
+                    "Content-Length: ${payload.size}\r\n\r\n")
+                    .toByteArray(Charsets.US_ASCII),
+            )
+            out.write(payload)
+            out.flush()
+            socket.close()
+        }
+        val url = "http://127.0.0.1:${server.localPort}/model.gguf"
+        try {
+            val failure = assertThrows(ModelDownloadException::class.java) {
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
+            }
+            assertTrue(
+                "message must name the bad range, was: ${failure.message}",
+                failure.message!!.contains("Content-Range"),
+            )
+            assertFalse(dest.exists())
+            assertFalse("a mismatched resume must discard the .part", part.exists())
+        } finally {
+            runCatching { server.close() }
+            worker.join(5_000)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun contentRangeValidationAcceptsOnlyTheResumeOffset() {
+        // Missing header: pre-existing behaviour, final checks gate.
+        assertTrue(contentRangeMatches(null, resumeFrom = 64, expectedSizeBytes = 1024))
+        assertTrue(contentRangeMatches("bytes 64-1023/1024", 64, 1024))
+        assertTrue(contentRangeMatches("bytes 64-1023/*", 64, 1024))
+        assertTrue(contentRangeMatches("bytes 64-1023/1024", 64, expectedSizeBytes = 0))
+        // Wrong start, wrong total, end past total, malformed.
+        assertFalse(contentRangeMatches("bytes 0-1023/1024", 64, 1024))
+        assertFalse(contentRangeMatches("bytes 64-2047/2048", 64, 1024))
+        assertFalse(contentRangeMatches("bytes 64-1024/1024", 64, 1024))
+        assertFalse(contentRangeMatches("bytes 64-/1024", 64, 1024))
+        assertFalse(contentRangeMatches("items 64-1023/1024", 64, 1024))
+    }
+
     // -- URL validation (supply-chain hardening slice 2) ---------------
 
     @Test

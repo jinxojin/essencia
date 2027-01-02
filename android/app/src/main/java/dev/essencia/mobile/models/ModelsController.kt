@@ -1738,7 +1738,15 @@ class ModelsController(
             )
             if (rejection != null) throw ModelDownloadException(rejection)
             target.outputStream().use { out ->
-                ModelImport.writeHeaderAndCopy(header, stream, out)
+                // Streaming cap: a provider that under-reports or
+                // omits its size cannot fill storage; the throw
+                // lands in the caller's partial-target cleanup.
+                ModelImport.writeHeaderAndCopy(
+                    header,
+                    stream,
+                    out,
+                    maxBytes = ModelImport.importCapBytes(availableBytes),
+                )
             }
         }
         val header = target.inputStream().use { stream ->
