@@ -953,4 +953,106 @@ class CaptureProcessorTest {
         assertNull(nonSpeechJoinedTranscript(listOf(seg("   "), seg(""))))
         assertNull(nonSpeechJoinedTranscript(emptyList()))
     }
+
+    @Test
+    fun shouldClearStaleTapeSegmentsMatchesDesktopParity() {
+        // Re-transcribe without new speaker segments clears stale segments
+        // for both completed and fallback outcomes.
+        assertTrue(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = true,
+                retranscribeAudio = true,
+                tapeSegmentsModified = false,
+                aiStatus = "completed",
+                nonSpeechDetected = false,
+            ),
+        )
+        assertTrue(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = true,
+                retranscribeAudio = true,
+                tapeSegmentsModified = false,
+                aiStatus = "fallback",
+                nonSpeechDetected = false,
+            ),
+        )
+        // Fresh diarization wrote new segments: keep them.
+        assertFalse(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = true,
+                retranscribeAudio = true,
+                tapeSegmentsModified = true,
+                aiStatus = "completed",
+                nonSpeechDetected = false,
+            ),
+        )
+        // LLM / tape-kind-only reprocess preserves existing speaker segments.
+        assertFalse(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = true,
+                retranscribeAudio = false,
+                tapeSegmentsModified = false,
+                aiStatus = "completed",
+                nonSpeechDetected = false,
+            ),
+        )
+        // Tape non-speech fallback clears stale segments even without retranscribe flag.
+        assertTrue(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = true,
+                retranscribeAudio = false,
+                tapeSegmentsModified = false,
+                aiStatus = "fallback",
+                nonSpeechDetected = true,
+            ),
+        )
+        // Completed status with nonSpeechDetected = true does not trigger the fallback branch.
+        assertFalse(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = true,
+                retranscribeAudio = false,
+                tapeSegmentsModified = false,
+                aiStatus = "completed",
+                nonSpeechDetected = true,
+            ),
+        )
+        // Non-tape fallback with nonSpeechDetected = true does not trigger the tape branch.
+        assertFalse(
+            shouldClearStaleTapeSegments(
+                cancelledLate = false,
+                isTape = false,
+                retranscribeAudio = false,
+                tapeSegmentsModified = false,
+                aiStatus = "fallback",
+                nonSpeechDetected = true,
+            ),
+        )
+        // Late cancel (Stop) must never clear existing segments.
+        assertFalse(
+            shouldClearStaleTapeSegments(
+                cancelledLate = true,
+                isTape = true,
+                retranscribeAudio = true,
+                tapeSegmentsModified = false,
+                aiStatus = "completed",
+                nonSpeechDetected = false,
+            ),
+        )
+        assertFalse(
+            shouldClearStaleTapeSegments(
+                cancelledLate = true,
+                isTape = true,
+                retranscribeAudio = false,
+                tapeSegmentsModified = false,
+                aiStatus = "fallback",
+                nonSpeechDetected = true,
+            ),
+        )
+    }
 }

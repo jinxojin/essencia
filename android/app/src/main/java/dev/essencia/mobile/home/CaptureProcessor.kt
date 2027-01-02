@@ -807,6 +807,7 @@ class CaptureProcessor(
                     var precomputedTranscript: String? = null
                     var priorTapeSegments: List<TapeSegmentFfi>? = null
                     var tapeSegmentsModified = false
+                    var nonSpeechText: String? = null
                     if (shouldRunTapeDiarization(
                             isTape = isTape,
                             hasAudio = audioFilePath != null,
@@ -850,13 +851,14 @@ class CaptureProcessor(
                                 "timed whisper failed ($errClass); falling back to standard transcribe",
                             )
                         } else if (!timedSegments.isNullOrEmpty()) {
-                            val nonSpeechText = nonSpeechJoinedTranscript(timedSegments)
-                            if (nonSpeechText != null) {
+                            val detectedNonSpeech = nonSpeechJoinedTranscript(timedSegments)
+                            nonSpeechText = detectedNonSpeech
+                            if (detectedNonSpeech != null) {
                                 Log.i(
                                     "CaptureProcessor",
                                     "skipping speaker diarization for bracket-only non-speech transcript",
                                 )
-                                precomputedTranscript = nonSpeechText
+                                precomputedTranscript = detectedNonSpeech
                             } else {
                                 val diarizeStage = ProcessingStage(note.id, "diarize", 0, 0)
                                 kotlinStageOverride.set(diarizeStage)
@@ -1011,6 +1013,19 @@ class CaptureProcessor(
                         val storedCapture = runCatching { getHandle()?.getCapture(note.id) }.getOrNull()
                         if (storedCapture != null && storedCapture.transcript != precomputedTranscript) {
                             restoreTapeSegmentsIfModified(getHandle(), note.id, priorTapeSegments)
+                        }
+                    }
+                    if (shouldClearStaleTapeSegments(
+                            cancelledLate = entry.cancelled.get(),
+                            isTape = isTape,
+                            retranscribeAudio = retranscribeAudio,
+                            tapeSegmentsModified = tapeSegmentsModified,
+                            aiStatus = processOutcome.aiStatus,
+                            nonSpeechDetected = nonSpeechText != null,
+                        )
+                    ) {
+                        runCatching {
+                            (getHandle() ?: currentHandle).replaceTapeSegments(note.id, emptyList())
                         }
                     }
                     processOutcome

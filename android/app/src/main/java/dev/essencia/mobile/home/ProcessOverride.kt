@@ -72,3 +72,25 @@ internal fun nonSpeechJoinedTranscript(segments: List<TimedSegmentFfi>): String?
         .joinToString(" ")
     return joined.takeIf { it.isNotEmpty() && isBracketOnlyNonSpeech(it) }
 }
+
+/**
+ * Whether stale `tape_segments` from an earlier run must be cleared after
+ * `processAndApplyCapture*` commits without a late cancel.
+ *
+ * Parity with Desktop `handlers/ai.rs`: clear whenever a re-transcribe run
+ * did not write fresh speaker segments (diarization disabled, 0 turns,
+ * alignment fallback, or non-speech) or when a Tape run hit the non-speech
+ * gate.
+ */
+internal fun shouldClearStaleTapeSegments(
+    cancelledLate: Boolean,
+    isTape: Boolean,
+    retranscribeAudio: Boolean,
+    tapeSegmentsModified: Boolean,
+    aiStatus: String,
+    nonSpeechDetected: Boolean,
+): Boolean {
+    if (cancelledLate) return false
+    return (retranscribeAudio && !tapeSegmentsModified) ||
+        (isTape && aiStatus == "fallback" && nonSpeechDetected)
+}
