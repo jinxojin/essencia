@@ -21,14 +21,36 @@ use crate::ids::EntityId;
 /// the expanded FTS5 row (`0009_local_search_index.sql`), and embeddings
 /// carry semantics, not URLs.
 pub fn embedding_source_text(capture: &Capture) -> String {
-    let tags = normalize_tags(capture.tags.iter()).join(" ");
+    embedding_source_text_parts(
+        &capture.title,
+        &capture.summary,
+        &capture.body,
+        capture.transcript.as_deref(),
+        &capture.tags,
+        capture.image_caption.as_deref(),
+    )
+}
+
+/// Parts-based form of [`embedding_source_text`] for callers that hold
+/// the fields without a full [`Capture`] (the slim staleness scan in
+/// `store_embeddings`). Byte-identical output to the capture form:
+/// the capture form delegates here.
+pub fn embedding_source_text_parts(
+    title: &str,
+    summary: &str,
+    body: &str,
+    transcript: Option<&str>,
+    tags: &[String],
+    image_caption: Option<&str>,
+) -> String {
+    let tags = normalize_tags(tags.iter()).join(" ");
     [
-        capture.title.trim(),
-        capture.summary.trim(),
-        capture.body.trim(),
-        capture.transcript.as_deref().unwrap_or("").trim(),
+        title.trim(),
+        summary.trim(),
+        body.trim(),
+        transcript.unwrap_or("").trim(),
         tags.trim(),
-        capture.image_caption.as_deref().unwrap_or("").trim(),
+        image_caption.unwrap_or("").trim(),
     ]
     .into_iter()
     .filter(|part| !part.is_empty())

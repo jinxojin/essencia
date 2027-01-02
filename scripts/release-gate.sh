@@ -148,6 +148,7 @@ run_gate_a() {
     # Dot Matrix icon drawables regenerate from one script; the check
     # catches drift between the drawables and their generator (no
     # sibling-checkout dependency, always runs).
+    run_check A "notices-check" python3 scripts/check-notices.py
     run_check A "icons-check" python3 scripts/gen_icons.py --check
     run_check A "mascots-check" python3 scripts/gen_mascots.py --check
     # gen_tokens.py needs the desktop sibling checkout. Skip cleanly when

@@ -5,24 +5,26 @@ This file tracks third-party licenses for the crates actually declared in
 this workspace. Update it whenever a dependency is added, removed, or
 re-licensed (per `docs/PRINCIPLES.md` §10). Versions/licenses below were
 read from the resolved `Cargo.lock` / crates.io manifests; the full
-transitive graph is in `Cargo.lock`.
+transitive graph is in `Cargo.lock`. `scripts/check-notices.py`
+(wired into release Gate A) fails when a table version drifts from
+`Cargo.lock` or the Gradle pins.
 
 ## Core dependencies (`crates/essencia-core`)
 
 | Crate | Version | License | Notes |
 |---|---|---|---|
 | argon2 | 0.6.0 | MIT OR Apache-2.0 | Argon2id passphrase KDF for the ESSAKEY1 recovery envelope (ADR-0110 §4, the one crate that slice adds). Transitive: base64ct 1.8.3 (Apache-2.0 OR MIT), blake2 0.11.0, cpufeatures 0.3.1, password-hash 0.6.1 (all MIT OR Apache-2.0). Pure Rust; `essencia-core` only, so it never enters a transport build. |
-| base64 | 0.22.1 | MIT OR Apache-2.0 | |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | |
 | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | Content hashing |
 | chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | Sealed envelopes |
-| getrandom | 0.3.4 | MIT OR Apache-2.0 | |
-| chrono | 0.4.45 | MIT OR Apache-2.0 | Timestamps (store feature) |
-| rusqlite | 0.43.0 | MIT | Bundled SQLite |
-| libsqlite3-sys | 0.40.0 | MIT | via rusqlite `bundled` |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | |
+| chrono | 0.4.46 | MIT OR Apache-2.0 | Timestamps (store feature) |
+| rusqlite | 0.44.0 | MIT | Bundled SQLite |
+| libsqlite3-sys | 0.41.0 | MIT | via rusqlite `bundled` |
 | serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 | |
+| thiserror | 2.0.27 | MIT OR Apache-2.0 | |
 | uniffi + family (uniffi, uniffi_bindgen, uniffi_core, uniffi_internal_macros, uniffi_macros, uniffi_meta, uniffi_parse_rs, uniffi_pipeline, uniffi_udl) | 0.33.0 | **MPL-2.0** | UniFFI boundary (behind the optional `ffi` feature in `essencia-core`; desktop consumes the core with `default-features = false` and links none of it). Reviewed 2026-12-15 in ADR-0100: Essencia is a Larger Work under MPL §3.3 distributed under GPL-3.0-or-later; no crate in the family carries the Exhibit B "Incompatible With Secondary Licenses" notice, so recipients may further distribute the `uniffi` portions under MPL-2.0 **or** GPL-3.0-or-later. See "MPL-2.0 (`uniffi` family)" below. |
-| uuid | 1.29.3 | Apache-2.0 OR MIT | v7 ids |
+| uuid | 1.30.0 | Apache-2.0 OR MIT | v7 ids |
 | x25519-dalek | 3.0.0 | BSD-3-Clause | Device identity |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | Key hygiene |
 
@@ -53,9 +55,9 @@ under GPL-3.0-or-later, at your option. Full review: ADR-0100.
 | Crate | Version | License | Notes |
 |---|---|---|---|
 | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | Direct dep for incremental hashing in the streaming blob sender (slice 7); already used via essencia-core |
-| iroh | 1.6.0 | MIT OR Apache-2.0 | Optional, feature `iroh` (ADR-0002/0003) |
-| tokio | 1.54.1 | MIT | Optional, only via the `iroh` feature |
-| mdns-sd | 0.22.1 | Apache-2.0 OR MIT | Optional, feature `lan-discovery` (ADR-0004) |
+| iroh | 1.7.0 | MIT OR Apache-2.0 | Optional, feature `iroh` (ADR-0002/0003) |
+| tokio | 1.55.0 | MIT | Optional, only via the `iroh` feature |
+| mdns-sd | 0.23.1 | Apache-2.0 OR MIT | Optional, feature `lan-discovery` (ADR-0004) |
 
 ## Inference dependencies (`crates/essencia-inference`, feature-gated)
 
@@ -112,12 +114,12 @@ dynamically on Android, and Gradle packages `libc++_shared.so`
 
 | Dependency | Version | License | Notes |
 |---|---|---|---|
-| JNA (`net.java.dev.jna:jna` @aar) | 5.14.0 | Apache-2.0 / LGPL-2.1-or-later | Required by UniFFI Kotlin bindings on Android |
-| ZXing core (`com.google.zxing:core`) | 3.5.3 | Apache-2.0 | QR generation for pairing (ADR-0007) |
+| JNA (`net.java.dev.jna:jna` @aar) | 5.19.1 | Apache-2.0 / LGPL-2.1-or-later | Required by UniFFI Kotlin bindings on Android |
+| ZXing core (`com.google.zxing:core`) | 3.6.0 | Apache-2.0 | QR generation for pairing (ADR-0007) |
 | zxing-android-embedded (`com.journeyapps`) | 4.3.0 | Apache-2.0 | QR scanning activity/contract for pairing (ADR-0007) |
 | AndroidX core-ktx / activity-compose | 1.17.0 / 1.11.0 | Apache-2.0 | AndroidX runtime + activity Compose integration |
 | Jetpack Compose BOM (ui, ui-graphics, material3, ui-tooling-preview) | 2025.09.00 | Apache-2.0 | Compose UI libraries |
-| kotlinx-coroutines-android | 1.11.0 | Apache-2.0 | Coroutines (forced by `resolutionStrategy` under Kotlin 2.4.21) |
+| kotlinx-coroutines-android | 1.11.0 | Apache-2.0 | Coroutines (forced by `resolutionStrategy` under Kotlin 2.5.0) |
 | LiteRT-LM (`com.google.ai.edge.litertlm:litertlm-android`) | 0.21.0 | Apache-2.0 | Experimental on-device engine for Gemma 4 E2B `.litertlm` bundles (ADR-0104) |
 | sherpa-onnx (`sherpa-onnx-2.0.4.aar`, SHA-256 verified at build time) | 2.0.4 | Apache-2.0 | Offline speaker diarization and voice embedding extraction (`OfflineSpeakerDiarization` + `SpeakerEmbeddingExtractor`, ADR-0112); bundles ONNX Runtime (MIT) |
 
