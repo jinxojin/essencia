@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +94,22 @@ internal fun playerPlaybackOutcome(
     else -> "play"
 }
 
+/** Playback speeds the speed pill cycles through, in order. */
+internal val PLAYBACK_SPEEDS: List<Float> = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+
+/** Short label for a playback speed: `1x`, `1.25x`, `1.5x`, `2x`. */
+internal fun formatPlaybackSpeed(speed: Float): String {
+    val text = "%.2f".format(java.util.Locale.ROOT, speed).trimEnd('0').trimEnd('.')
+    return "${text}x"
+}
+
+/** The speed after [current] in [PLAYBACK_SPEEDS]; wraps 2x back to 1x.
+ *  An unknown value restarts the cycle at 1x. */
+internal fun nextPlaybackSpeed(current: Float): Float {
+    val index = PLAYBACK_SPEEDS.indexOfFirst { kotlin.math.abs(it - current) < 0.001f }
+    return if (index < 0) PLAYBACK_SPEEDS.first() else PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.size]
+}
+
 /**
  * The locally playable file for a voice capture, desktop-style: the
  * device-local `audio_path` when it still exists, else the synced
@@ -143,6 +161,11 @@ internal interface AudioPlaybackTransport {
 
     fun seekTo(ms: Int)
 
+    /** Set the playback rate. Returns false when the device refuses the
+     *  rate (some OEM builds); the transport then runs at 1x. Must not
+     *  start or resume playback. */
+    fun setSpeed(speed: Float): Boolean
+
     /** Live play cursor in ms, clamped to 0 by the controller. */
     val currentPosition: Int
 
@@ -173,11 +196,50 @@ private class MediaPlayerAudioTransport : AudioPlaybackTransport {
         player.prepareAsync()
     }
 
-    override fun start() = player.start()
+    /** Requested rate. Rate params are set only while playing: on
+     *  Android, setting them on a paused player can resume playback. */
+    private var pendingSpeed = 1f
+    private var appliedSpeed = 1f
+
+    private fun applyRate(rate: Float): Boolean = runCatching {
+        player.playbackParams = player.playbackParams.setSpeed(rate)
+    }.isSuccess
+
+    /** Push [pendingSpeed] to the player. A refused rate drops back to
+     *  1x: [appliedSpeed] then tracks what the player really runs at
+     *  (1x when the reset lands, else the last accepted rate). */
+    private fun applyPendingSpeed(): Boolean {
+        if (pendingSpeed == appliedSpeed) return true
+        val target = pendingSpeed
+        if (applyRate(target)) {
+            appliedSpeed = target
+            return true
+        }
+        pendingSpeed = 1f
+        if (appliedSpeed != 1f && applyRate(1f)) appliedSpeed = 1f
+        return false
+    }
+
+    override fun setSpeed(speed: Float): Boolean {
+        pendingSpeed = speed
+        val playing = runCatching { player.isPlaying }.getOrDefault(false)
+        return if (playing) applyPendingSpeed() else true
+    }
+
+    override fun start() {
+        player.start()
+        applyPendingSpeed()
+    }
+
     override fun pause() = player.pause()
     override fun seekTo(ms: Int) = player.seekTo(ms)
     override val currentPosition: Int get() = player.currentPosition
-    override fun reset() = player.reset()
+    override fun reset() {
+        pendingSpeed = 1f
+        appliedSpeed = 1f
+        player.reset()
+    }
+
     override fun release() = player.release()
 }
 
@@ -227,6 +289,11 @@ internal class AudioPlaybackController(
     var positionMs = 0
         private set
 
+    /** Current playback rate; always one of [PLAYBACK_SPEEDS]. Resets to
+     *  1x with a new controller (the host scopes it to the file). */
+    var speed = 1f
+        private set
+
     /** A marker seek requested before prepare (the inspector queues
       *  pre-prepared marker taps): applied — clamped to the known
       *  duration — exactly once when `onPrepared` lands, then cleared. */
@@ -255,6 +322,7 @@ internal class AudioPlaybackController(
             // — the fallback label keeps the duration cue.
             errored = true
             playing = false
+            speed = 1f
             runCatching { transport.reset() }
             onStateChanged()
         }
@@ -281,8 +349,25 @@ internal class AudioPlaybackController(
             positionMs = 0
         }
         playing = runCatching { transport.start() }.isSuccess
+        // Re-assert the rate once playing: a paused change was only queued.
+        if (playing && speed != 1f && !runCatching { transport.setSpeed(speed) }.getOrDefault(false)) {
+            speed = 1f
+            runCatching { transport.setSpeed(1f) }
+        }
         onStateChanged()
         return playing
+    }
+
+    /** Step the speed 1x, 1.25x, 1.5x, 2x, 1x. Keeps the play state and
+     *  cursor; a paused change stays paused. When the device refuses the
+     *  rate the player drops to 1x and shows it. */
+    fun cycleSpeed() {
+        if (errored) return
+        val next = nextPlaybackSpeed(speed)
+        val ok = runCatching { transport.setSpeed(next) }.getOrDefault(false)
+        speed = if (ok) next else 1f
+        if (!ok) runCatching { transport.setSpeed(1f) }
+        onStateChanged()
     }
 
     /** Seek [ms] into a known duration. Before prepare (and not errored)
@@ -380,6 +465,10 @@ internal fun VoiceMemoPlayer(
     // controller stays remember(file)-scoped above, so Overview <-> Ask
     // never interrupts playback or resets the seek position.
     compact: Boolean = false,
+    // Live cursor feed for the inspector (tap-to-seek transcript):
+    // called with the position in ms and the play state whenever
+    // either changes.
+    onPlaybackProgress: ((positionMs: Int, playing: Boolean) -> Unit)? = null,
 ) {
     val colors = EssenciaTheme.colors
     var uiTick by remember(file) { mutableIntStateOf(0) }
@@ -412,6 +501,9 @@ internal fun VoiceMemoPlayer(
     val errored = controller?.errored ?: false
     val positionMs = controller?.positionMs ?: 0
     val durationMs = controller?.durationMs ?: 0
+    val speed = controller?.speed ?: 1f
+    val latestProgress by rememberUpdatedState(onPlaybackProgress)
+    LaunchedEffect(positionMs, playing) { latestProgress?.invoke(positionMs, playing) }
 
     var scrubFraction by remember(file) { mutableStateOf<Float?>(null) }
 
@@ -592,17 +684,53 @@ internal fun VoiceMemoPlayer(
                             contentDescription = "Position $elapsedLabel"
                         },
                     )
-                    Text(
-                        text = totalLabel,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        modifier = Modifier.semantics {
-                            contentDescription = "Total $totalLabel"
-                        },
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Speed pill lives in the right zone beside the total,
+                        // not in the transport group, so -10s / Play / +10s
+                        // keep their geometry; the balanced offset clamps the
+                        // group clear of it at 360dp / 1.3x.
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .widthIn(min = 40.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = skipEnabled) { controller?.cycleSpeed() }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription =
+                                        "Playback speed ${formatPlaybackSpeed(speed)}"
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = formatPlaybackSpeed(speed),
+                                color = skipLabelColor,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .border(1.dp, colors.dividerSubtle, CircleShape)
+                                    .padding(
+                                        horizontal = EssenciaSpacing.sm,
+                                        vertical = EssenciaSpacing.xs,
+                                    ),
+                            )
+                        }
+                        Text(
+                            text = totalLabel,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .padding(start = EssenciaSpacing.xs)
+                                .semantics {
+                                    contentDescription = "Total $totalLabel"
+                                },
+                        )
+                    }
                 },
             ) { measurables, constraints ->
                 val loose = constraints.copy(minWidth = 0, minHeight = 0)

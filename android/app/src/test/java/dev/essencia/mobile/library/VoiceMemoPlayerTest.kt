@@ -22,6 +22,7 @@ private class FakePlaybackTransport(
     private val startThrows: Boolean = false,
     private val releaseThrows: Boolean = false,
     private val preparedDurationMs: Int? = null,
+    private val refuseSpeeds: Boolean = false,
 ) : AudioPlaybackTransport {
     override var onPrepared: ((durationMs: Int) -> Unit)? = null
     override var onCompleted: (() -> Unit)? = null
@@ -41,6 +42,10 @@ private class FakePlaybackTransport(
     var pauseCalls = 0
         private set
     var seekCalls = listOf<Int>()
+        private set
+    var speedCalls = listOf<Float>()
+        private set
+    var lastSpeed = 1f
         private set
     var resetCalls = 0
         private set
@@ -84,6 +89,13 @@ private class FakePlaybackTransport(
 
     override fun seekTo(ms: Int) {
         seekCalls = seekCalls + ms
+    }
+
+    override fun setSpeed(speed: Float): Boolean {
+        speedCalls = speedCalls + speed
+        if (refuseSpeeds && speed != 1f) return false
+        lastSpeed = speed
+        return true
     }
 
     override fun reset() {
@@ -408,5 +420,93 @@ class VoiceMemoPlayerTest {
         )
         // Degenerate zero-width row stays 0.
         assertEquals(0, computeBalancedTransportOffsetX(0, 0, 0, 0, 0))
+    }
+
+    @Test
+    fun playbackSpeedHelpersFormatAndCycle() {
+        assertEquals(listOf(1.0f, 1.25f, 1.5f, 2.0f), PLAYBACK_SPEEDS)
+        assertEquals("1x", formatPlaybackSpeed(1.0f))
+        assertEquals("1.25x", formatPlaybackSpeed(1.25f))
+        assertEquals("1.5x", formatPlaybackSpeed(1.5f))
+        assertEquals("2x", formatPlaybackSpeed(2.0f))
+
+        assertEquals(1.25f, nextPlaybackSpeed(1.0f))
+        assertEquals(1.5f, nextPlaybackSpeed(1.25f))
+        assertEquals(2.0f, nextPlaybackSpeed(1.5f))
+        assertEquals(1.0f, nextPlaybackSpeed(2.0f))
+        // Unknown values restart cleanly at 1x.
+        assertEquals(1.0f, nextPlaybackSpeed(0.75f))
+    }
+
+    @Test
+    fun cycleSpeedWalksAllStepsWithoutAutoPlayAndPersistsAcrossPauseAndSeek() {
+        val fake = FakePlaybackTransport()
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        fake.firePrepared(60_000)
+
+        // Cycling while paused does not start playback.
+        controller.cycleSpeed()
+        assertEquals(1.25f, controller.speed)
+        assertFalse(controller.playing)
+        assertEquals(0, fake.startAttempts)
+
+        // Starting keeps the queued speed and re-asserts it.
+        assertTrue(controller.togglePlay())
+        assertEquals(1.25f, controller.speed)
+        assertEquals(1.25f, fake.lastSpeed)
+
+        // Step through 1.5x -> 2x -> 1x while playing.
+        controller.cycleSpeed()
+        assertEquals(1.5f, controller.speed)
+        controller.seekTo(15_000)
+        assertEquals(1.5f, controller.speed)
+        assertTrue(controller.togglePlay().not()) // pause
+        assertEquals(1.5f, controller.speed)
+        assertTrue(controller.togglePlay()) // resume
+        assertEquals(1.5f, controller.speed)
+        controller.cycleSpeed()
+        assertEquals(2.0f, controller.speed)
+        controller.cycleSpeed()
+        assertEquals(1.0f, controller.speed)
+    }
+
+    @Test
+    fun cycleSpeedFallsBackTo1xWhenTransportRefusesRate() {
+        val fake = FakePlaybackTransport(refuseSpeeds = true)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        fake.firePrepared(10_000)
+        assertTrue(controller.togglePlay())
+        controller.cycleSpeed()
+        assertEquals(1.0f, controller.speed)
+        assertEquals(1.0f, fake.lastSpeed)
+    }
+
+    @Test
+    fun newControllerResetsSpeedTo1x() {
+        val first = FakePlaybackTransport()
+        val c1 = openPlaybackController(File("a.wav")) { first }!!
+        first.firePrepared(10_000)
+        c1.cycleSpeed()
+        c1.cycleSpeed()
+        assertEquals(1.5f, c1.speed)
+
+        val second = FakePlaybackTransport()
+        val c2 = openPlaybackController(File("b.wav")) { second }!!
+        assertEquals(1.0f, c2.speed)
+    }
+
+    @Test
+    fun cycleSpeedIsLockedOutAfterErrorAndErrorResetsSpeed() {
+        val fake = FakePlaybackTransport()
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        fake.firePrepared(10_000)
+        controller.cycleSpeed()
+        assertEquals(1.25f, controller.speed)
+        fake.fireError()
+        assertEquals(1.0f, controller.speed)
+        val callsBefore = fake.speedCalls.size
+        controller.cycleSpeed()
+        assertEquals(callsBefore, fake.speedCalls.size)
+        assertEquals(1.0f, controller.speed)
     }
 }
