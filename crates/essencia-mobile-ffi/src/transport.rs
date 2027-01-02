@@ -423,8 +423,8 @@ impl TransportHandle {
         let task_cancel = Arc::clone(&cancel);
         let join = runtime.spawn(async move {
             serve_loop_with_blobs(
-                &endpoint,
-                &workspace,
+                endpoint.clone(),
+                workspace,
                 dir,
                 task_cancel,
                 move |stats, received| {

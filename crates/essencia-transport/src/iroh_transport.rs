@@ -12,9 +12,9 @@
 //! Nothing here understands plaintext — the same sealed `EventBatch` frames
 //! as every other transport.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use iroh::EndpointId;
 use iroh::address_lookup::memory::MemoryLookup;
@@ -48,6 +48,43 @@ pub const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// Legitimate peers send `Hello` first; anything else queued behind is
 /// bounded so a hostile peer cannot exhaust memory with tiny frames.
 pub const MAX_PRE_AUTH_PENDING: usize = 64;
+
+/// Deadline for one outbound dial in [`sync_now`]. Same budget as the
+/// inbound handshake: a peer that cannot finish QUIC connection setup
+/// inside it is unreachable for this attempt, and the caller (not a
+/// hung future) decides whether to retry. The blob sync entry point
+/// keeps its own longer discovery-retry budget.
+pub const DIAL_TIMEOUT: std::time::Duration = HANDSHAKE_TIMEOUT;
+
+/// Cap on inbound connections in the pre-authentication phase
+/// (QUIC connecting wait plus the peer `Hello`/pairing check) that
+/// [`serve_loop_with_blobs`] works on at once. Excess connection
+/// attempts are refused immediately instead of queueing unboundedly;
+/// the dialling peer can retry. A silent peer therefore occupies one
+/// pending slot for at most the handshake deadlines, never the whole
+/// listener.
+pub const MAX_PENDING_HANDSHAKES: usize = 4;
+
+/// Cap on authenticated sync sessions [`serve_loop_with_blobs`] runs
+/// concurrently. Sessions are independent (the workspace lock is only
+/// held per synchronous operation, cursors advance monotonically and
+/// the log dedupes), so a long session must not starve other paired
+/// peers; excess authenticated peers are dropped and can retry.
+pub const MAX_CONCURRENT_SESSIONS: usize = 4;
+
+/// Cap on concurrent authenticated sessions from one peer endpoint,
+/// so a single paired peer (retry storm, stuck session) cannot take
+/// every session slot. Two allows a redial to overlap the session it
+/// replaces.
+pub const MAX_SESSIONS_PER_PEER: usize = 2;
+
+/// Grace period for in-flight serve tasks to observe cancellation
+/// and finish after [`serve_loop_with_blobs`] stops accepting,
+/// before the remaining tasks are aborted. Sessions are safe to
+/// abort: cursors only advance on Ack and received blobs are only
+/// handed to the callback once hash-verified, so an aborted session
+/// is retried cleanly.
+const SESSION_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What one session accomplished.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,13 +224,28 @@ fn with_workspace<T>(
 }
 
 /// Dials a paired peer and runs a full symmetric sync session.
+/// The dial is bounded by [`DIAL_TIMEOUT`]: an unreachable peer
+/// surfaces as an error instead of hanging inside QUIC setup.
 pub async fn sync_now(
     endpoint: &Endpoint,
     peer: EndpointId,
     workspace: &Workspace,
 ) -> Result<SessionStats, IrohError> {
-    let conn = endpoint.connect(peer, ALPN).await?;
+    let conn = connect_timed(DIAL_TIMEOUT, endpoint.connect(peer, ALPN)).await?;
     run_session(conn, workspace).await
+}
+
+/// Awaits one outbound QUIC dial under `timeout`. Dropping the
+/// connect future on expiry abandons that attempt; no session state
+/// exists yet, so nothing needs unwinding.
+async fn connect_timed(
+    timeout: std::time::Duration,
+    connect: impl std::future::Future<Output = Result<Connection, iroh::endpoint::ConnectError>>,
+) -> Result<Connection, IrohError> {
+    match tokio::time::timeout(timeout, connect).await {
+        Ok(conn) => Ok(conn?),
+        Err(_) => Err(IrohError::Protocol("peer dial timed out")),
+    }
 }
 
 /// Dials a paired peer and runs a symmetric sync + blob exchange session.
@@ -309,6 +361,93 @@ pub async fn serve_one_sync_with_blobs(
     run_session_with_blobs(conn, workspace, exchange).await
 }
 
+/// Stats plus hash-verified received blobs of one completed
+/// session, as reported to the serve loop's callback.
+type SessionResult = (SessionStats, Vec<(String, Vec<u8>)>);
+
+/// Admission counters for [`serve_loop_with_blobs`]: bounded
+/// pre-authentication handshakes and bounded authenticated
+/// sessions, with a per-peer session cap. Permits are RAII guards
+/// released on every exit path, including task abort. Admission is
+/// try-only: excess work is refused/dropped, never queued, so the
+/// counters are the whole memory/task bound.
+#[derive(Default)]
+struct ServeAdmission {
+    state: Mutex<AdmissionState>,
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    pending: usize,
+    sessions: usize,
+    sessions_by_peer: BTreeMap<EndpointId, usize>,
+}
+
+struct PendingPermit {
+    admission: Arc<ServeAdmission>,
+}
+
+struct SessionPermit {
+    admission: Arc<ServeAdmission>,
+    peer: EndpointId,
+}
+
+impl ServeAdmission {
+    fn lock(&self) -> MutexGuard<'_, AdmissionState> {
+        // Same poison recovery as the workspace lock: a panicking
+        // task must not brick admission for the listener's lifetime.
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn try_pending(self: &Arc<Self>) -> Option<PendingPermit> {
+        let mut state = self.lock();
+        if state.pending >= MAX_PENDING_HANDSHAKES {
+            return None;
+        }
+        state.pending += 1;
+        Some(PendingPermit {
+            admission: Arc::clone(self),
+        })
+    }
+
+    fn try_session(self: &Arc<Self>, peer: EndpointId) -> Option<SessionPermit> {
+        let mut state = self.lock();
+        if state.sessions >= MAX_CONCURRENT_SESSIONS
+            || state.sessions_by_peer.get(&peer).copied().unwrap_or(0) >= MAX_SESSIONS_PER_PEER
+        {
+            return None;
+        }
+        state.sessions += 1;
+        *state.sessions_by_peer.entry(peer).or_insert(0) += 1;
+        Some(SessionPermit {
+            admission: Arc::clone(self),
+            peer,
+        })
+    }
+}
+
+impl Drop for PendingPermit {
+    fn drop(&mut self) {
+        let mut state = self.admission.lock();
+        state.pending = state.pending.saturating_sub(1);
+    }
+}
+
+impl Drop for SessionPermit {
+    fn drop(&mut self) {
+        let mut state = self.admission.lock();
+        state.sessions = state.sessions.saturating_sub(1);
+        if let Some(count) = state.sessions_by_peer.get_mut(&self.peer) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.sessions_by_peer.remove(&self.peer);
+            }
+        }
+    }
+}
+
 /// Serves inbound sync sessions until `cancel` fires: accepts
 /// `essencia-sync/v1` connections, runs each with a fresh dynamic
 /// [`BlobExchange::dynamic`] over `blob_dir` (offers/wants recomputed
@@ -317,55 +456,160 @@ pub async fn serve_one_sync_with_blobs(
 /// Transient failures — aborted handshakes, wrong-ALPN connections,
 /// sessions a peer abandons mid-flight — are skipped so one bad dial
 /// never kills the listener; cancellation is the only clean exit.
+///
+/// Connections run concurrently under admission caps
+/// ([`MAX_PENDING_HANDSHAKES`] pre-authentication,
+/// [`MAX_CONCURRENT_SESSIONS`] authenticated,
+/// [`MAX_SESSIONS_PER_PEER`] per peer): a silent peer holds one
+/// pending slot until its handshake deadline and a long session
+/// holds one session slot, neither blocks other peers, and excess
+/// attempts are refused/dropped for the peer to retry instead of
+/// queueing. `on_session` is still invoked serially, from this
+/// loop, in completion order. On cancellation the loop stops
+/// accepting, gives in-flight tasks a bounded grace period to
+/// observe it and deliver completed results, then aborts the rest.
 /// The caller owns the endpoint and its discovery: close/drop those
 /// after this returns to fully unbind.
 pub async fn serve_loop_with_blobs<F>(
-    endpoint: &Endpoint,
-    workspace: &Workspace,
+    endpoint: Endpoint,
+    workspace: Arc<Workspace>,
     blob_dir: std::path::PathBuf,
     cancel: Arc<CancelToken>,
     mut on_session: F,
 ) where
     F: FnMut(&SessionStats, &[(String, Vec<u8>)]),
 {
-    loop {
-        if cancel.is_cancelled() {
-            break;
+    let admission = Arc::new(ServeAdmission::default());
+    // Internal stop token handed to the session tasks: the caller's
+    // `cancel` and an endpoint close both stop accepting here, and
+    // this token then propagates that stop to in-flight tasks
+    // without mutating the caller's token.
+    let stop = Arc::new(CancelToken::new());
+    // One result per admitted session at most, so the session cap
+    // bounds this channel too.
+    let (results_tx, mut results_rx) =
+        tokio::sync::mpsc::channel::<SessionResult>(MAX_CONCURRENT_SESSIONS);
+    let mut tasks = tokio::task::JoinSet::new();
+    'accept: loop {
+        tokio::select! {
+            biased;
+            _ = cancel.wait() => break 'accept,
+            Some((stats, received)) = results_rx.recv() => on_session(&stats, &received),
+            // Reap finished tasks so the set cannot grow over a
+            // long-lived listener. A panicked session task ends
+            // that session only; its permits drop with it.
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
+            incoming = endpoint.accept() => {
+                let Some(incoming) = incoming else { break 'accept };
+                let Some(pending) = admission.try_pending() else {
+                    // At the pending cap: refuse now (the peer sees
+                    // a failed dial and can retry) instead of
+                    // letting attempts queue inside the endpoint.
+                    incoming.refuse();
+                    continue 'accept;
+                };
+                tasks.spawn(serve_one_admitted(
+                    incoming,
+                    pending,
+                    Arc::clone(&admission),
+                    Arc::clone(&workspace),
+                    blob_dir.clone(),
+                    Arc::clone(&stop),
+                    results_tx.clone(),
+                ));
+            }
         }
-        let incoming = tokio::select! {
+    }
+    stop.cancel();
+    drop(results_tx);
+    // Bounded drain: tasks observe `stop` at their next wait and
+    // deliver any session that already completed; a task stuck in
+    // a write to a non-reading peer is aborted after the grace
+    // period instead of hanging listener shutdown.
+    let drain_deadline = tokio::time::Instant::now() + SESSION_DRAIN_TIMEOUT;
+    let mut results_open = true;
+    while !tasks.is_empty() {
+        tokio::select! {
             biased;
-            _ = cancel.wait() => break,
-            incoming = endpoint.accept() => incoming,
-        };
-        let Some(incoming) = incoming else { break };
-        let conn = tokio::select! {
-            biased;
-            _ = cancel.wait() => break,
-            conn = accept_connecting(incoming, HANDSHAKE_TIMEOUT) => conn,
-        };
-        let conn = match conn {
+            result = results_rx.recv(), if results_open => match result {
+                Some((stats, received)) => on_session(&stats, &received),
+                None => results_open = false,
+            },
+            Some(_) = tasks.join_next() => {}
+            _ = tokio::time::sleep_until(drain_deadline) => {
+                tasks.abort_all();
+                break;
+            }
+        }
+    }
+    while tasks.join_next().await.is_some() {}
+    while let Ok((stats, received)) = results_rx.try_recv() {
+        on_session(&stats, &received);
+    }
+}
+
+/// One admitted inbound connection: bounded connecting wait, then
+/// the session. The pending permit is held through the peer
+/// `Hello`/pairing check and swapped for a session permit only
+/// once the peer is authenticated (see the `admit` hook in
+/// [`run_session_with_blobs_timed`]); if no session slot is free
+/// the connection is dropped for the peer to retry. Completed
+/// sessions are reported over `results_tx` so the serve loop can
+/// invoke the callback serially.
+async fn serve_one_admitted(
+    incoming: iroh::endpoint::Incoming,
+    pending: PendingPermit,
+    admission: Arc<ServeAdmission>,
+    workspace: Arc<Workspace>,
+    blob_dir: std::path::PathBuf,
+    stop: Arc<CancelToken>,
+    results_tx: tokio::sync::mpsc::Sender<SessionResult>,
+) {
+    let conn = tokio::select! {
+        biased;
+        _ = stop.wait() => return,
+        conn = accept_connecting(incoming, HANDSHAKE_TIMEOUT) => match conn {
             Ok(conn) => conn,
-            Err(_) => continue,
+            Err(_) => return,
+        },
+    };
+    if conn.alpn() != ALPN {
+        return;
+    }
+    let control = SessionControl {
+        cancel: Some(stop),
+        progress: None,
+    };
+    let mut pending = Some(pending);
+    let mut session_permit: Option<SessionPermit> = None;
+    let result = {
+        let mut admit = |peer: EndpointId| match admission.try_session(peer) {
+            Some(permit) => {
+                session_permit = Some(permit);
+                // Authenticated: the pending slot frees for the
+                // next handshake while this session runs.
+                pending.take();
+                true
+            }
+            None => false,
         };
-        if conn.alpn() != ALPN {
-            continue;
-        }
-        let control = SessionControl {
-            cancel: Some(Arc::clone(&cancel)),
-            progress: None,
-        };
-        match run_session_with_blobs_controlled(
+        run_session_with_blobs_timed(
             conn,
-            workspace,
-            BlobExchange::dynamic(blob_dir.clone()),
+            &workspace,
+            BlobExchange::dynamic(blob_dir),
             control,
+            HANDSHAKE_TIMEOUT,
+            Some(&mut admit),
         )
         .await
-        {
-            Ok((stats, received)) => on_session(&stats, &received),
-            Err(IrohError::Cancelled(_)) => break,
-            Err(_) => continue,
-        }
+    };
+    if let Ok((stats, received)) = result {
+        // The session permit is held until the result is queued,
+        // so a replacement session from the same peer cannot start
+        // ahead of this session's callback. A closed channel means
+        // the loop already exited; the blobs stay unpersisted and
+        // are re-offered next session.
+        let _ = results_tx.send((stats, received)).await;
     }
 }
 
@@ -625,15 +869,20 @@ pub async fn run_session_with_blobs_controlled(
     exchange: BlobExchange,
     control: SessionControl,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
-    run_session_with_blobs_timed(conn, workspace, exchange, control, HANDSHAKE_TIMEOUT).await
+    run_session_with_blobs_timed(conn, workspace, exchange, control, HANDSHAKE_TIMEOUT, None).await
 }
 
+/// `admit`, when given, is called once with the peer endpoint id
+/// after the `Hello`/pairing authentication below and before any
+/// batch or blob moves: returning `false` drops the connection
+/// (serve-loop session admission; no wire change, the peer retries).
 async fn run_session_with_blobs_timed(
     conn: Connection,
     workspace: &Workspace,
     exchange: BlobExchange,
     control: SessionControl,
     handshake_timeout: std::time::Duration,
+    admit: Option<&mut (dyn FnMut(EndpointId) -> bool + Send)>,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
     let mut stats = SessionStats::default();
     control.check_cancel(stats)?;
@@ -730,6 +979,14 @@ async fn run_session_with_blobs_timed(
         return Err(IrohError::Protocol(
             "peer endpoint does not match the paired device",
         ));
+    }
+    // Authenticated: the serve loop swaps its pending-handshake
+    // permit for a session permit here. Refusal drops the
+    // connection before any batch/blob moves.
+    if let Some(admit) = admit
+        && !admit(conn.remote_id())
+    {
+        return Err(IrohError::Protocol("too many concurrent sync sessions"));
     }
 
     // Reader tasks own the two recv streams from here on. The previous
@@ -1376,8 +1633,8 @@ mod pair_tests {
         let endpoint_b = b.clone();
         let loop_task = tokio::spawn(async move {
             serve_loop_with_blobs(
-                &endpoint_b,
-                &ws_b_loop,
+                endpoint_b,
+                ws_b_loop,
                 blob_dir_loop,
                 cancel_loop,
                 move |stats, _| {
@@ -1455,6 +1712,7 @@ mod handshake_tests {
                     BlobExchange::empty(),
                     SessionControl::default(),
                     std::time::Duration::from_millis(100),
+                    None,
                 )
                 .await
             },
@@ -1492,6 +1750,7 @@ mod handshake_tests {
                     BlobExchange::empty(),
                     SessionControl::default(),
                     std::time::Duration::from_secs(2),
+                    None,
                 )
                 .await
             },
@@ -1533,5 +1792,293 @@ mod handshake_tests {
             }
         );
         assert!(matches!(served, Err(IrohError::Pair(PairError::Timeout))));
+    }
+}
+
+#[cfg(test)]
+mod serve_tests {
+    use super::*;
+    use essencia_core::domain::{Capture, SyncStamp};
+    use essencia_core::store::Database;
+    use std::sync::atomic::AtomicU64;
+
+    #[test]
+    fn admission_caps_bound_pending_sessions_and_per_peer() {
+        let admission = Arc::new(ServeAdmission::default());
+
+        // Pending handshakes: cap, then a freed slot admits again.
+        let mut pending: Vec<PendingPermit> = (0..MAX_PENDING_HANDSHAKES)
+            .map(|_| admission.try_pending().expect("within pending cap"))
+            .collect();
+        assert!(admission.try_pending().is_none(), "pending cap reached");
+        pending.pop();
+        assert!(admission.try_pending().is_some(), "freed pending slot");
+        drop(pending);
+
+        // Sessions: per-peer cap binds before the total cap, the
+        // total cap binds across peers, and drops free slots.
+        const { assert!(MAX_SESSIONS_PER_PEER < MAX_CONCURRENT_SESSIONS) };
+        let peer_a = iroh::SecretKey::generate().public();
+        let peer_b = iroh::SecretKey::generate().public();
+        let peer_c = iroh::SecretKey::generate().public();
+        let mut sessions: Vec<SessionPermit> = (0..MAX_SESSIONS_PER_PEER)
+            .map(|_| admission.try_session(peer_a).expect("within per-peer cap"))
+            .collect();
+        assert!(
+            admission.try_session(peer_a).is_none(),
+            "per-peer cap reached while total slots remain"
+        );
+        while sessions.len() < MAX_CONCURRENT_SESSIONS {
+            sessions.push(admission.try_session(peer_b).expect("within total cap"));
+        }
+        assert!(admission.try_session(peer_c).is_none(), "total cap reached");
+        sessions.pop();
+        assert!(
+            admission.try_session(peer_c).is_some(),
+            "freed session slot"
+        );
+    }
+
+    #[tokio::test]
+    async fn dial_is_bounded_by_the_handshake_deadline() {
+        assert_eq!(DIAL_TIMEOUT, HANDSHAKE_TIMEOUT);
+        // A dial future that never resolves (dead address, silent
+        // peer) must surface as an error, not hang the caller.
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            connect_timed(
+                std::time::Duration::from_millis(50),
+                std::future::pending::<Result<Connection, iroh::endpoint::ConnectError>>(),
+            ),
+        )
+        .await
+        .expect("dial bound must fire well inside the outer timeout");
+        assert!(matches!(
+            outcome,
+            Err(IrohError::Protocol("peer dial timed out"))
+        ));
+    }
+
+    /// A serve loop on `server`, a paired `legit` dialler with one
+    /// capture to send, and a paired `silent` endpoint the tests
+    /// misuse (never sends `Hello`, or stalls after it).
+    struct ServeFixture {
+        silent: Endpoint,
+        server: Endpoint,
+        legit: Endpoint,
+        ws_legit: Arc<Workspace>,
+        silent_device: DeviceId,
+        blob_dir: std::path::PathBuf,
+        cancel: Arc<CancelToken>,
+        applied: Arc<AtomicU64>,
+        loop_task: tokio::task::JoinHandle<()>,
+    }
+
+    async fn serve_fixture(name: &str) -> ServeFixture {
+        let lookup = memory_lookup();
+        let silent = bind_endpoint_with(&lookup).await.unwrap();
+        let server = bind_endpoint_with(&lookup).await.unwrap();
+        let legit = bind_endpoint_with(&lookup).await.unwrap();
+        advertise(&lookup, &silent);
+        advertise(&lookup, &server);
+        advertise(&lookup, &legit);
+
+        let vault = VaultKey::generate();
+        let silent_device = DeviceId::generate();
+        let server_device = DeviceId::generate();
+        let legit_device = DeviceId::generate();
+        let ws_server = Workspace::new(
+            Database::open_in_memory().unwrap(),
+            server_device.clone(),
+            vault.clone(),
+        )
+        .unwrap();
+        let ws_legit = Workspace::new(
+            Database::open_in_memory().unwrap(),
+            legit_device.clone(),
+            vault,
+        )
+        .unwrap();
+        for (device, node) in [(&silent_device, silent.id()), (&legit_device, legit.id())] {
+            let node = node.to_string();
+            ws_server
+                .with(|db, _engine| {
+                    db.upsert_device(device, "peer", &[3u8; 32], Some(&node), None)
+                        .unwrap();
+                })
+                .unwrap();
+        }
+        let server_node = server.id().to_string();
+        ws_legit
+            .with(|db, _engine| {
+                db.upsert_device(
+                    &server_device,
+                    "server",
+                    &[4u8; 32],
+                    Some(&server_node),
+                    None,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        ws_legit
+            .with(|db, engine| {
+                let mut capture = Capture::note("from legit", "body", SyncStamp::legacy());
+                engine.save_capture(db, &mut capture).unwrap();
+            })
+            .unwrap();
+
+        let blob_dir =
+            std::env::temp_dir().join(format!("essencia-serve-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&blob_dir).unwrap();
+        let cancel = Arc::new(CancelToken::new());
+        let applied = Arc::new(AtomicU64::new(0));
+        let applied_seen = Arc::clone(&applied);
+        let loop_task = tokio::spawn(serve_loop_with_blobs(
+            server.clone(),
+            ws_server,
+            blob_dir.clone(),
+            Arc::clone(&cancel),
+            move |stats, _| {
+                applied_seen.fetch_add(stats.applied as u64, Ordering::SeqCst);
+            },
+        ));
+        ServeFixture {
+            silent,
+            server,
+            legit,
+            ws_legit,
+            silent_device,
+            blob_dir,
+            cancel,
+            applied,
+            loop_task,
+        }
+    }
+
+    async fn legit_sync(fixture: &ServeFixture) -> SessionStats {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            sync_now_with_blobs(
+                &fixture.legit,
+                fixture.server.id(),
+                &fixture.ws_legit,
+                BlobExchange::dynamic(fixture.blob_dir.clone()),
+            ),
+        )
+        .await
+        .expect("legit sync must not wait on the other peer")
+        .unwrap()
+        .0
+    }
+
+    async fn wait_applied(fixture: &ServeFixture, expected: u64) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        while fixture.applied.load(Ordering::SeqCst) < expected
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(fixture.applied.load(Ordering::SeqCst), expected);
+    }
+
+    /// Cancels the loop and asserts it stops promptly even with a
+    /// peer still connected, then cleans the blob dir.
+    async fn shutdown(fixture: ServeFixture) {
+        fixture.cancel.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(15), fixture.loop_task)
+            .await
+            .expect("serve loop must stop cleanly on cancel")
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&fixture.blob_dir);
+    }
+
+    #[tokio::test]
+    async fn silent_peer_does_not_block_legit_sync() {
+        let fixture = serve_fixture("silent").await;
+        // Connect and open a stream, then say nothing: this peer
+        // sits in the pre-authentication phase until its deadline.
+        let silent_conn = fixture
+            .silent
+            .connect(fixture.server.id(), ALPN)
+            .await
+            .unwrap();
+        let (_send, _recv) = silent_conn.open_bi().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        let stats = legit_sync(&fixture).await;
+        assert_eq!(stats.events_sent, 1);
+        wait_applied(&fixture, 1).await;
+        // Cancel with the silent peer still connected.
+        shutdown(fixture).await;
+        drop(silent_conn);
+    }
+
+    #[tokio::test]
+    async fn long_session_does_not_starve_legit_sync() {
+        let fixture = serve_fixture("long").await;
+        // Authenticate, then stall: this session stays open holding
+        // one session slot while the legit peer syncs.
+        let long_conn = fixture
+            .silent
+            .connect(fixture.server.id(), ALPN)
+            .await
+            .unwrap();
+        let (mut send, _recv) = long_conn.open_bi().await.unwrap();
+        send.write_all(
+            &encode_frame(&Message::Hello {
+                device: fixture.silent_device.clone(),
+            })
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        let stats = legit_sync(&fixture).await;
+        assert_eq!(stats.events_sent, 1);
+        wait_applied(&fixture, 1).await;
+        shutdown(fixture).await;
+        drop(long_conn);
+    }
+
+    #[tokio::test]
+    async fn pending_cap_refuses_excess_then_recovers() {
+        let fixture = serve_fixture("cap").await;
+        // Fill every pending slot with silent handshakes. The
+        // streams must stay open alongside the connections:
+        // dropping a send stream implicitly finishes it, and the
+        // resulting EOF before `Hello` ends the handshake and
+        // frees the pending slot this test means to occupy.
+        let mut silent_peers = Vec::new();
+        for _ in 0..MAX_PENDING_HANDSHAKES {
+            let conn = fixture
+                .silent
+                .connect(fixture.server.id(), ALPN)
+                .await
+                .unwrap();
+            let streams = conn.open_bi().await.unwrap();
+            silent_peers.push((conn, streams));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        // The next dial is refused, not queued behind the silent
+        // peers until their deadlines.
+        let refused = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            sync_now(&fixture.legit, fixture.server.id(), &fixture.ws_legit),
+        )
+        .await
+        .expect("excess dial must fail fast, not queue");
+        assert!(refused.is_err(), "excess dial must be refused");
+
+        // Once the silent peers go away their slots free and the
+        // legit peer syncs normally.
+        drop(silent_peers);
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let stats = legit_sync(&fixture).await;
+        assert_eq!(stats.events_sent, 1);
+        wait_applied(&fixture, 1).await;
+        shutdown(fixture).await;
     }
 }
