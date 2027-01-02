@@ -21,10 +21,10 @@ use rusqlite::params;
 use crate::domain::Capture;
 use crate::ids::EntityId;
 use crate::search_hybrid::{
-    MAX_EMBEDDING_DIMS, dot_f32_le, embedding_content_hash, embedding_source_text, encode_f32_le,
-    l2_normalize, rrf_fuse, validate_embedding_vector,
+    MAX_EMBEDDING_DIMS, dot_f32_le, embedding_content_hash, embedding_source_text_parts,
+    encode_f32_le, l2_normalize, rrf_fuse, validate_embedding_vector,
 };
-use crate::store::{Database, StoreError, row_to_capture};
+use crate::store::{Database, StoreError};
 
 /// Candidates pulled per retrieval leg before fusion (ADR-0109 §3).
 const K_CANDIDATES: usize = 40;
@@ -54,6 +54,31 @@ pub struct EmbeddingIndexStats {
     pub total_active_count: usize,
 }
 
+/// One capture's slim embedding-source fields plus its tags, as
+/// grouped by `Database::for_each_embedding_source`.
+struct EmbeddingSourceRow {
+    id: EntityId,
+    title: String,
+    summary: String,
+    body: String,
+    transcript: Option<String>,
+    image_caption: Option<String>,
+    tags: Vec<String>,
+}
+
+impl EmbeddingSourceRow {
+    fn text(&self) -> String {
+        embedding_source_text_parts(
+            &self.title,
+            &self.summary,
+            &self.body,
+            self.transcript.as_deref(),
+            &self.tags,
+            self.image_caption.as_deref(),
+        )
+    }
+}
+
 impl Database {
     /// Active, non-trashed captures with non-blank canonical embedding text
     /// that lack a `model_id` row or whose stored `model_id`/`content_hash`
@@ -74,20 +99,25 @@ impl Database {
             return Ok(Vec::new());
         }
         let stored = self.stored_embedding_hashes(model_id)?;
-        let mut needed = Vec::new();
-        for capture in self.active_captures_ordered()? {
-            let text = embedding_source_text(&capture);
+        let mut needed_ids: Vec<EntityId> = Vec::new();
+        self.for_each_embedding_source(|id, text| {
             if text.trim().is_empty() {
-                continue;
+                return true;
             }
             let fresh = stored
-                .get(capture.id.as_str())
-                .is_some_and(|hash| *hash == embedding_content_hash(&text));
+                .get(id.as_str())
+                .is_some_and(|hash| *hash == embedding_content_hash(text));
             if !fresh {
+                needed_ids.push(id.clone());
+            }
+            needed_ids.len() < limit
+        })?;
+        // Hydrate only the returned batch (links/collection_ids
+        // included, exactly as the old full scan returned them).
+        let mut needed = Vec::with_capacity(needed_ids.len());
+        for id in &needed_ids {
+            if let Some(capture) = self.capture(id)? {
                 needed.push(capture);
-                if needed.len() >= limit {
-                    break;
-                }
             }
         }
         Ok(needed)
@@ -138,19 +168,19 @@ impl Database {
         let stored = self.stored_embedding_hashes(model_id)?;
         let mut indexed_count = 0;
         let mut total_active_count = 0;
-        for capture in self.active_captures_ordered()? {
-            let text = embedding_source_text(&capture);
+        self.for_each_embedding_source(|id, text| {
             if text.trim().is_empty() {
-                continue;
+                return true;
             }
             total_active_count += 1;
             if stored
-                .get(capture.id.as_str())
-                .is_some_and(|hash| *hash == embedding_content_hash(&text))
+                .get(id.as_str())
+                .is_some_and(|hash| *hash == embedding_content_hash(text))
             {
                 indexed_count += 1;
             }
-        }
+            true
+        })?;
         Ok(EmbeddingIndexStats {
             indexed_count,
             total_active_count,
@@ -305,23 +335,71 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<HashMap<String, String>>>()?)
     }
 
-    /// Active, non-trashed captures oldest first (hydration included).
-    fn active_captures_ordered(&self) -> Result<Vec<Capture>, StoreError> {
+    /// Slim scan of the canonical embedding text of every active,
+    /// non-trashed capture, oldest first: one `LEFT JOIN capture_tags`
+    /// query selecting only the fields the text derivation reads.
+    /// The previous scan hydrated every capture (tags + links +
+    /// collection_ids, three queries each) before the queue's
+    /// `limit` break could help, so each indexer batch of 8 paid
+    /// ~3 queries per vault capture. `visit` returns `false` to stop
+    /// early. Tag order matches `Database::tags` (`capture_tags`
+    /// rowid), so the derived text — and its content hash — is
+    /// byte-identical to `embedding_source_text` on the full capture.
+    fn for_each_embedding_source(
+        &self,
+        mut visit: impl FnMut(&EntityId, &str) -> bool,
+    ) -> Result<(), StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
-                    image_caption, image_asset, created_at, audio_path, transcript,
-                    ai_status, ai_discarded_image, hlc, origin_device, deleted,
-                    deleted_at, ai_hlc, ai_origin_device, audio_asset
-             FROM captures
-             WHERE deleted = 0 AND deleted_at IS NULL
-             ORDER BY rowid ASC",
+            "SELECT c.capture_id, c.title, c.summary, c.body, c.transcript,
+                    c.image_caption, ct.tag
+             FROM captures c
+             LEFT JOIN capture_tags ct ON ct.capture_id = c.capture_id
+             WHERE c.deleted = 0 AND c.deleted_at IS NULL
+             ORDER BY c.rowid ASC, ct.rowid ASC",
         )?;
-        let rows = stmt.query_map([], row_to_capture)?;
-        let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
-        for capture in &mut captures {
-            self.hydrate(capture)?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        // Group consecutive rows per capture (one row per tag).
+        let mut current: Option<EmbeddingSourceRow> = None;
+        for row in rows {
+            let (id, title, summary, body, transcript, image_caption, tag) = row?;
+            let same = current.as_ref().is_some_and(|cur| cur.id.as_str() == id);
+            if !same {
+                if let Some(cur) = current.take()
+                    && !visit(&cur.id, &cur.text())
+                {
+                    return Ok(());
+                }
+                let Ok(parsed) = EntityId::parse(id) else {
+                    continue;
+                };
+                current = Some(EmbeddingSourceRow {
+                    id: parsed,
+                    title,
+                    summary,
+                    body,
+                    transcript,
+                    image_caption,
+                    tags: Vec::new(),
+                });
+            }
+            if let (Some(cur), Some(tag)) = (&mut current, tag) {
+                cur.tags.push(tag);
+            }
         }
-        Ok(captures)
+        if let Some(cur) = current.take() {
+            visit(&cur.id, &cur.text());
+        }
+        Ok(())
     }
 }
 
@@ -384,6 +462,40 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn slim_scan_matches_full_capture_hash_and_hydrates_returned_batch() {
+        let mut db = db();
+        // Tags-only capture: blank title/body, text comes from tags.
+        let mut tagged = note("", "");
+        tagged.tags = vec!["zebra".to_string(), "apple".to_string()];
+        tagged.links = vec![crate::domain::CaptureLink {
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            domain: "example.com".to_string(),
+        }];
+        db.upsert_capture(&tagged).unwrap();
+        let plain = note("Second", "body");
+        db.upsert_capture(&plain).unwrap();
+
+        // Oldest first, limit honoured, returned captures fully hydrated.
+        let needed = db.list_captures_needing_embedding("model-a", 1).unwrap();
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0].id, tagged.id);
+        assert_eq!(needed[0].tags, tagged.tags);
+        assert_eq!(needed[0].links, tagged.links);
+
+        // A hash computed from the full capture satisfies the slim
+        // scan: tag order and text derivation are byte-identical.
+        db.upsert_capture_embedding(&tagged.id, "model-a", &hash_of(&tagged), &[1.0, 0.0])
+            .unwrap();
+        let needed = db.list_captures_needing_embedding("model-a", 10).unwrap();
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0].id, plain.id);
+        let stats = db.embedding_index_stats("model-a").unwrap();
+        assert_eq!(stats.total_active_count, 2);
+        assert_eq!(stats.indexed_count, 1);
     }
 
     #[test]
