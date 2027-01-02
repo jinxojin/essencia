@@ -54,6 +54,31 @@ pub struct EmbeddingIndexStats {
     pub total_active_count: usize,
 }
 
+/// One capture's slim embedding-source fields plus its tags, as
+/// grouped by `Database::for_each_embedding_source`.
+struct EmbeddingSourceRow {
+    id: EntityId,
+    title: String,
+    summary: String,
+    body: String,
+    transcript: Option<String>,
+    image_caption: Option<String>,
+    tags: Vec<String>,
+}
+
+impl EmbeddingSourceRow {
+    fn text(&self) -> String {
+        embedding_source_text_parts(
+            &self.title,
+            &self.summary,
+            &self.body,
+            self.transcript.as_deref(),
+            &self.tags,
+            self.image_caption.as_deref(),
+        )
+    }
+}
+
 impl Database {
     /// Active, non-trashed captures with non-blank canonical embedding text
     /// that lack a `model_id` row or whose stored `model_id`/`content_hash`
@@ -326,54 +351,35 @@ impl Database {
             ))
         })?;
         // Group consecutive rows per capture (one row per tag).
-        let mut current: Option<(
-            EntityId,
-            String,
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            Vec<String>,
-        )> = None;
+        let mut current: Option<EmbeddingSourceRow> = None;
         for row in rows {
             let (id, title, summary, body, transcript, image_caption, tag) = row?;
-            let same = current
-                .as_ref()
-                .is_some_and(|(cur_id, ..)| cur_id.as_str() == id);
+            let same = current.as_ref().is_some_and(|cur| cur.id.as_str() == id);
             if !same {
-                if let Some((cur_id, t, s, b, tr, ic, tags)) = current.take() {
-                    let text = embedding_source_text_parts(
-                        &t,
-                        &s,
-                        &b,
-                        tr.as_deref(),
-                        &tags,
-                        ic.as_deref(),
-                    );
-                    if !visit(&cur_id, &text) {
-                        return Ok(());
-                    }
+                if let Some(cur) = current.take()
+                    && !visit(&cur.id, &cur.text())
+                {
+                    return Ok(());
                 }
                 let Ok(parsed) = EntityId::parse(id) else {
                     continue;
                 };
-                current = Some((
-                    parsed,
+                current = Some(EmbeddingSourceRow {
+                    id: parsed,
                     title,
                     summary,
                     body,
                     transcript,
                     image_caption,
-                    Vec::new(),
-                ));
+                    tags: Vec::new(),
+                });
             }
-            if let (Some((.., tags)), Some(tag)) = (&mut current, tag) {
-                tags.push(tag);
+            if let (Some(cur), Some(tag)) = (&mut current, tag) {
+                cur.tags.push(tag);
             }
         }
-        if let Some((cur_id, t, s, b, tr, ic, tags)) = current.take() {
-            let text = embedding_source_text_parts(&t, &s, &b, tr.as_deref(), &tags, ic.as_deref());
-            visit(&cur_id, &text);
+        if let Some(cur) = current.take() {
+            visit(&cur.id, &cur.text());
         }
         Ok(())
     }
@@ -440,7 +446,6 @@ mod tests {
         );
     }
 
-    #[test]
     #[test]
     fn slim_scan_matches_full_capture_hash_and_hydrates_returned_batch() {
         let mut db = db();
