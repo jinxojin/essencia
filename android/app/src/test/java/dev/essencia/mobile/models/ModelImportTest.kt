@@ -483,6 +483,77 @@ class ModelImportTest {
         assertArrayEquals(payload, out.toByteArray())
     }
 
+    // -- capped copy: an under-reported / unknown-size pick cannot
+    // stream without bound into internal storage -------------------
+
+    @Test
+    fun cappedCopyRejectsOversizeStream() {
+        val payload = "GGUF".toByteArray() + ByteArray(64) { (it % 251).toByte() }
+        val stream = ByteArrayInputStream(payload)
+        val header = ModelImport.readHeader(stream)
+        val out = ByteArrayOutputStream()
+        val failure = org.junit.Assert.assertThrows(ModelDownloadException::class.java) {
+            ModelImport.writeHeaderAndCopy(header, stream, out, maxBytes = 32)
+        }
+        assertTrue(
+            "message must stay user-presentable, was: ${failure.message}",
+            failure.message!!.contains("too large"),
+        )
+        assertTrue(
+            "the oversize chunk must never be written, wrote ${out.size()}",
+            out.size() <= 32,
+        )
+    }
+
+    @Test
+    fun cappedCopyCountsTheHeaderAndAllowsExactlyTheCap() {
+        val payload = "GGUF".toByteArray() + ByteArray(60) { (it % 251).toByte() }
+        // Exactly at the cap (header included) passes byte-for-byte.
+        val stream = ByteArrayInputStream(payload)
+        val header = ModelImport.readHeader(stream)
+        val out = ByteArrayOutputStream()
+        ModelImport.writeHeaderAndCopy(
+            header, stream, out, maxBytes = payload.size.toLong(),
+        )
+        assertArrayEquals(payload, out.toByteArray())
+        // One byte under the cap rejects, even though the body
+        // alone would fit: the header counts.
+        val stream2 = ByteArrayInputStream(payload)
+        val header2 = ModelImport.readHeader(stream2)
+        org.junit.Assert.assertThrows(ModelDownloadException::class.java) {
+            ModelImport.writeHeaderAndCopy(
+                header2, stream2, ByteArrayOutputStream(),
+                maxBytes = payload.size - 1L,
+            )
+        }
+        // A header alone past the cap writes nothing.
+        val out3 = ByteArrayOutputStream()
+        org.junit.Assert.assertThrows(ModelDownloadException::class.java) {
+            ModelImport.writeHeaderAndCopy(
+                "GGUF".toByteArray(), ByteArrayInputStream(ByteArray(0)), out3,
+                maxBytes = 3,
+            )
+        }
+        assertEquals(0, out3.size())
+    }
+
+    @Test
+    fun importCapIsFreeSpaceBoundedWithAMultiGigabyteBackstop() {
+        // The backstop stays far above the largest catalog model
+        // (~1.28 GB) so legitimate multi-GB customs still import.
+        assertTrue(ModelImport.MAX_IMPORT_BYTES >= 4L * 1024 * 1024 * 1024)
+        // Plenty free: the backstop binds.
+        assertEquals(
+            ModelImport.MAX_IMPORT_BYTES,
+            ModelImport.importCapBytes(ModelImport.MAX_IMPORT_BYTES * 4),
+        )
+        // Tight storage: free space minus the headroom reserve binds.
+        assertEquals(
+            1_000_000_000L - STORAGE_HEADROOM_BYTES,
+            ModelImport.importCapBytes(1_000_000_000L),
+        )
+    }
+
     @Test
     fun speakerOnnxValidationRejectsNonOnnxAndEmptyPicks() {
         assertTrue(ModelImport.isSpeakerOnnxFile("seg.onnx"))

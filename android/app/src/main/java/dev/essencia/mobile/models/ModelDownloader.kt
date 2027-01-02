@@ -106,6 +106,20 @@ object ModelDownloader {
             if (!append) {
                 tmp.delete()
                 resumeFrom = 0L
+            } else if (!contentRangeMatches(
+                    conn.getHeaderField("Content-Range"),
+                    resumeFrom,
+                    expectedSizeBytes,
+                )
+            ) {
+                // A 206 whose Content-Range does not start at the
+                // `.part` length would splice the wrong bytes onto
+                // it; discard both, the retry starts from zero. A
+                // missing header keeps the pre-existing behaviour
+                // (the final size + SHA-256 check still gates).
+                throw ModelDownloadException(
+                    "download failed (unexpected Content-Range on resume)",
+                )
             }
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = resumeFrom
@@ -129,6 +143,19 @@ object ModelDownloader {
                         }
                         val read = input.read(buffer)
                         if (read < 0) break
+                        // Streaming cap: abort as soon as the stream
+                        // passes the catalog size instead of filling
+                        // storage and only failing the size check at
+                        // EOF. The oversize chunk is never written;
+                        // ModelDownloadException discards the `.part`.
+                        if (expectedSizeBytes > 0 &&
+                            downloaded + read > expectedSizeBytes
+                        ) {
+                            throw ModelDownloadException(
+                                "download size mismatch (expected " +
+                                    "$expectedSizeBytes, got ${downloaded + read})",
+                            )
+                        }
                         output.write(buffer, 0, read)
                         digest.update(buffer, 0, read)
                         downloaded += read
@@ -199,3 +226,30 @@ internal fun ByteArray.toHex(): String =
 /** True when the response continues an existing `.part` (HTTP 206). */
 internal fun resumeAppend(partLength: Long, httpStatus: Int): Boolean =
     partLength > 0 && httpStatus == 206
+
+/**
+ * True when a resume response's `Content-Range` header
+ * (`bytes <start>-<end>/<total>`, total may be `*`) continues at
+ * exactly [resumeFrom] and, when both are known, its total equals
+ * [expectedSizeBytes]. A missing header passes: some servers omit
+ * it on 206, and the final size + SHA-256 check still gates the
+ * result. A present but malformed or mismatched header fails.
+ */
+internal fun contentRangeMatches(
+    header: String?,
+    resumeFrom: Long,
+    expectedSizeBytes: Long,
+): Boolean {
+    if (header == null) return true
+    val match = CONTENT_RANGE_REGEX.matchEntire(header.trim()) ?: return false
+    val start = match.groupValues[1].toLongOrNull() ?: return false
+    val end = match.groupValues[2].toLongOrNull() ?: return false
+    if (start != resumeFrom || end < start) return false
+    val total = match.groupValues[3]
+    if (total == "*") return true
+    val totalBytes = total.toLongOrNull() ?: return false
+    if (end >= totalBytes) return false
+    return expectedSizeBytes <= 0 || totalBytes == expectedSizeBytes
+}
+
+private val CONTENT_RANGE_REGEX = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")

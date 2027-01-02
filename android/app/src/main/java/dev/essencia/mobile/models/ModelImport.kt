@@ -105,19 +105,56 @@ object ModelImport {
         return header.copyOf(len)
     }
 
+    /** Backstop cap for one imported model file: ~6x the largest
+     *  catalog model (Standard text GGUF, ~1.28 GB), so legitimate
+     *  multi-GB custom GGUF / whisper-large files still import,
+     *  while a provider that under-reports or omits its size cannot
+     *  stream without bound. The caller normally passes the tighter
+     *  free-space bound from [importCapBytes]. */
+    const val MAX_IMPORT_BYTES: Long = 8L * 1024 * 1024 * 1024
+
+    /** Copy cap for an import into storage with [availableBytes]
+     *  free: never more than [MAX_IMPORT_BYTES], and never into the
+     *  [STORAGE_HEADROOM_BYTES] reserve the pre-copy guard keeps.
+     *  Derived from free space, not the provider-declared size, so
+     *  an inaccurate declared size cannot reject a legitimate file
+     *  that fits. Pure — JVM-testable. */
+    fun importCapBytes(availableBytes: Long): Long =
+        minOf(MAX_IMPORT_BYTES, availableBytes - STORAGE_HEADROOM_BYTES)
+
     /** Writes the [readHeader] bytes to [output] FIRST, then copies the
      *  rest of [input] (2026-12-25 review fix: a bare header read before
      *  `copyTo` silently stripped the first 4 bytes of every imported
      *  model). Call only after [precheckPick] passes so a rejected pick
-     *  never writes anything. Pure — JVM-testable. */
+     *  never writes anything. The copy is capped at [maxBytes] total
+     *  (header included): the chunk that would pass the cap is never
+     *  written and [ModelDownloadException] is thrown, so the caller
+     *  deletes the partial target instead of filling storage first.
+     *  Pure — JVM-testable. */
     fun writeHeaderAndCopy(
         header: ByteArray,
         input: InputStream,
         output: OutputStream,
+        maxBytes: Long = MAX_IMPORT_BYTES,
     ) {
-        if (header.isNotEmpty()) output.write(header)
-        input.copyTo(output)
+        var copied = 0L
+        if (header.isNotEmpty()) {
+            if (header.size > maxBytes) throw importTooLarge()
+            output.write(header)
+            copied += header.size
+        }
+        val buffer = ByteArray(128 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (copied + read > maxBytes) throw importTooLarge()
+            output.write(buffer, 0, read)
+            copied += read
+        }
     }
+
+    private fun importTooLarge(): ModelDownloadException =
+        ModelDownloadException("Import failed. That model file is too large.")
 
     /** Task/kind pairing rules (ADR-0008 §4, refined 2026-12-15):
      *  probed GGUFs serve exactly one slot; legacy unprobed GGUF
