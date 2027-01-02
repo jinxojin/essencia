@@ -452,7 +452,7 @@ impl WorkspaceBackup {
                 render_collections_markdown(&self.collections, &self.captures),
             ),
         ];
-        let mut used_slugs: HashMap<String, u32> = HashMap::new();
+        let mut used_slugs: HashSet<String> = HashSet::new();
         for capture in &self.captures {
             let linked: Vec<Task> = self
                 .tasks
@@ -545,14 +545,27 @@ pub fn sanitize_filename(raw: &str) -> String {
     }
 }
 
-/// Next collision-free slug for `base`: appends `-2`, `-3`, … until unused.
-fn unique_slug(used: &mut HashMap<String, u32>, base: String) -> String {
-    let count = used.entry(base.clone()).or_insert(0);
-    *count += 1;
-    if *count == 1 {
-        base
-    } else {
-        format!("{base}-{}", *count)
+/// Next collision-free slug for `base`: appends `-2`, `-3`, … until
+/// the *final* slug is unused. Tracking final slugs (not per-base
+/// counts) matters when a later title sanitizes to an already-issued
+/// suffixed slug: titles `foo`, `foo`, `foo-2` must not emit
+/// `foo-2` twice and overwrite one capture's Markdown with another's.
+/// Suffixed candidates stay within [`MAX_SLUG_CHARS`] by truncating
+/// the base (and any trailing `-` the truncation exposes).
+fn unique_slug(used: &mut HashSet<String>, base: String) -> String {
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let mut suffix = 2u32;
+    loop {
+        let tail = format!("-{suffix}");
+        let keep = MAX_SLUG_CHARS.saturating_sub(tail.len());
+        let head = base[..keep.min(base.len())].trim_end_matches('-');
+        let candidate = format!("{head}{tail}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
     }
 }
 
