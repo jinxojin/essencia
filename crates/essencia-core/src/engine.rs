@@ -791,6 +791,14 @@ impl SyncEngine {
                 outcome.collections += 1;
             }
         }
+        // Apply speaker profiles before captures so FK-safe segment apply
+        // preserves `speaker_profile_id` links on restored Tape turns.
+        for profile in &snapshot.data.speaker_profiles {
+            let event = SyncEvent::speaker_profile_upsert(&self.vault, profile)?;
+            if self.apply(db, &event)? == ApplyOutcome::Applied {
+                outcome.speaker_profiles += 1;
+            }
+        }
         for capture in &snapshot.data.captures {
             let event = SyncEvent::capture_upsert(&self.vault, capture)?;
             if self.apply(db, &event)? == ApplyOutcome::Applied {

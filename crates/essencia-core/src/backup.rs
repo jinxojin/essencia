@@ -25,11 +25,13 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use crate::diarization::AttributedSegment;
 use crate::domain::{
     AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
-    Task, TaskStatus,
+    SyncedSpeakerProfile, Task, TaskStatus,
 };
-use crate::ids::EntityId;
+use crate::hlc::Hlc;
+use crate::ids::{DeviceId, EntityId};
 
 /// Snapshot format version written into `backup.json`.
 pub const BACKUP_SNAPSHOT_VERSION: u32 = 1;
@@ -68,6 +70,9 @@ pub struct WorkspaceBackup {
     /// but preserved losslessly in `backup.json`.
     #[serde(default)]
     pub trashed_captures: Vec<Capture>,
+    /// Active Voice ID speaker profiles (`deleted = 0`), lossless in `backup.json`.
+    #[serde(default)]
+    pub speaker_profiles: Vec<SyncedSpeakerProfile>,
 }
 
 /// Versioned JSON export of a [`WorkspaceBackup`] snapshot.
@@ -133,6 +138,8 @@ struct DesktopWorkspaceBackup {
     collections: Vec<DesktopCollection>,
     #[serde(default)]
     trashed_captures: Vec<DesktopCapture>,
+    #[serde(default)]
+    speaker_profiles: Vec<DesktopSpeakerProfile>,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +171,8 @@ struct DesktopCapture {
     collection_ids: Vec<EntityId>,
     #[serde(default, alias = "deleted_at")]
     trashed_at: Option<String>,
+    #[serde(default)]
+    tape_segments: Option<Vec<AttributedSegment>>,
     stamp: Option<SyncStamp>,
     ai_stamp: Option<AiStamp>,
 }
@@ -203,6 +212,29 @@ struct DesktopSpaceEvent {
     time_label: String,
     #[serde(default)]
     location: String,
+    stamp: Option<SyncStamp>,
+}
+
+#[derive(Deserialize)]
+struct DesktopSpeakerProfile {
+    id: EntityId,
+    display_name: String,
+    #[serde(default)]
+    is_self: bool,
+    #[serde(default)]
+    embedding_b64: Option<String>,
+    #[serde(default)]
+    embedding_blob: Option<Vec<u8>>,
+    #[serde(default)]
+    sample_count: u32,
+    #[serde(default)]
+    hlc: String,
+    #[serde(default)]
+    device_id: String,
+    #[serde(default)]
+    deleted: bool,
+    #[serde(default)]
+    updated_at: String,
     stamp: Option<SyncStamp>,
 }
 
@@ -271,7 +303,7 @@ fn convert_desktop_capture(
         audio_asset,
         collection_ids,
         trashed_at,
-        tape_segments: None,
+        tape_segments: raw.tape_segments,
         stamp: raw.stamp.unwrap_or_else(SyncStamp::legacy),
     })
 }
@@ -348,6 +380,61 @@ impl TryFrom<DesktopBackupSnapshot> for BackupSnapshot {
             })
             .collect();
 
+        let mut speaker_profiles = Vec::with_capacity(desktop.data.speaker_profiles.len());
+        for raw in desktop.data.speaker_profiles {
+            let stamp = match raw.stamp {
+                Some(mut s) => {
+                    if raw.deleted {
+                        s.deleted = true;
+                    }
+                    s
+                }
+                None => {
+                    let hlc = if raw.hlc.trim().is_empty() {
+                        Hlc::ZERO
+                    } else {
+                        Hlc::decode(raw.hlc.trim())
+                            .map_err(|_| format!("invalid speaker profile hlc: {}", raw.hlc))?
+                    };
+                    let device = if raw.device_id.trim().is_empty() {
+                        DeviceId::legacy()
+                    } else {
+                        DeviceId::parse(raw.device_id.trim()).map_err(|_| {
+                            format!("invalid speaker profile device id: {}", raw.device_id)
+                        })?
+                    };
+                    SyncStamp {
+                        hlc,
+                        device,
+                        deleted: raw.deleted,
+                    }
+                }
+            };
+            let (is_self, embedding_b64) = if stamp.deleted {
+                (false, String::new())
+            } else {
+                let b64 = match raw.embedding_b64 {
+                    Some(s) if !s.is_empty() => s,
+                    other => raw
+                        .embedding_blob
+                        .as_deref()
+                        .map(SyncedSpeakerProfile::encode_embedding_b64)
+                        .or(other)
+                        .unwrap_or_default(),
+                };
+                (raw.is_self, b64)
+            };
+            speaker_profiles.push(SyncedSpeakerProfile {
+                id: raw.id,
+                display_name: raw.display_name,
+                is_self,
+                embedding_b64,
+                sample_count: raw.sample_count,
+                updated_at: raw.updated_at,
+                stamp,
+            });
+        }
+
         Ok(Self {
             version: desktop.version,
             data: WorkspaceBackup {
@@ -356,6 +443,7 @@ impl TryFrom<DesktopBackupSnapshot> for BackupSnapshot {
                 tasks,
                 collections,
                 trashed_captures,
+                speaker_profiles,
             },
         })
     }
@@ -370,7 +458,6 @@ impl WorkspaceBackup {
     /// task capture references, and stamp device ids, before any
     /// record is applied.
     pub fn validate_ids(&self) -> Result<(), String> {
-        use crate::ids::DeviceId;
         fn entity(id: &EntityId) -> Result<(), String> {
             EntityId::parse(id.as_str())
                 .map(|_| ())
@@ -388,6 +475,22 @@ impl WorkspaceBackup {
             for collection_id in &capture.collection_ids {
                 entity(collection_id)?;
             }
+            if let Some(segments) = &capture.tape_segments {
+                crate::diarization::validate_tape_segments(segments)
+                    .map_err(|err| format!("invalid backup: {err}"))?;
+            }
+        }
+        for profile in &self.speaker_profiles {
+            entity(&profile.id)?;
+            device(&profile.stamp.device)?;
+            let op = if profile.stamp.deleted {
+                crate::sync::Op::Delete
+            } else {
+                crate::sync::Op::Upsert
+            };
+            profile
+                .validate(profile.id.as_str(), op)
+                .map_err(|err| format!("invalid backup: {err}"))?;
         }
         for task in &self.tasks {
             entity(&task.id)?;
@@ -474,6 +577,7 @@ impl WorkspaceBackup {
             task_count: self.tasks.len(),
             collection_count: self.collections.len(),
             event_count: self.events.len(),
+            speaker_profile_count: self.speaker_profiles.len(),
         })
     }
 }
@@ -493,6 +597,8 @@ pub struct BackupImportOutcome {
     pub collections: usize,
     /// Calendar events applied.
     pub events: usize,
+    /// Voice ID speaker profiles applied.
+    pub speaker_profiles: usize,
 }
 
 /// The rendered backup tree plus its summary counts.
@@ -514,6 +620,8 @@ pub struct BackupFiles {
     pub collection_count: usize,
     /// Number of events embedded in `backup.json`.
     pub event_count: usize,
+    /// Number of active speaker profiles embedded in `backup.json`.
+    pub speaker_profile_count: usize,
 }
 
 /// Stable ASCII slug for a human title: lowercase alphanumeric plus

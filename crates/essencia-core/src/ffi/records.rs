@@ -330,6 +330,7 @@ pub struct BackupFilesFfi {
     pub task_count: u32,
     pub collection_count: u32,
     pub event_count: u32,
+    pub speaker_profile_count: u32,
 }
 
 /// Applied-record counts from a backup import (ADR-0075): records
@@ -341,6 +342,7 @@ pub struct BackupImportFfi {
     pub tasks: u32,
     pub collections: u32,
     pub events: u32,
+    pub speaker_profiles: u32,
 }
 
 /// Size preview for a media-including backup: how many distinct

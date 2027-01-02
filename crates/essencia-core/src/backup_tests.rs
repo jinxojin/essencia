@@ -53,6 +53,7 @@ fn media_hashes_dedupes_valid_refs_across_active_and_trashed() {
         tasks: Vec::new(),
         collections: Vec::new(),
         trashed_captures: vec![trashed],
+        speaker_profiles: Vec::new(),
     };
 
     assert_eq!(backup.media_hashes(), vec![img, audio, "c".repeat(64)],);
@@ -116,6 +117,7 @@ fn backup_files_paths_are_unique_under_slug_collisions() {
         tasks: Vec::new(),
         collections: Vec::new(),
         trashed_captures: Vec::new(),
+        speaker_profiles: Vec::new(),
     };
     let rendered = backup.files().expect("render backup files");
     let mut paths: Vec<&str> = rendered
@@ -282,6 +284,7 @@ fn backup_files_layout_and_slug_collisions() {
         tasks: Vec::new(),
         collections: Vec::new(),
         trashed_captures: Vec::new(),
+        speaker_profiles: Vec::new(),
     };
     let files = backup.files().expect("render backup files");
     let paths: Vec<&str> = files.files.iter().map(|(p, _)| p.as_str()).collect();
@@ -307,6 +310,7 @@ fn backup_json_round_trips_through_snapshot_envelope() {
         tasks: vec![fixture_task(None)],
         collections: Vec::new(),
         trashed_captures: Vec::new(),
+        speaker_profiles: Vec::new(),
     };
     let json = backup.to_json().expect("serialize backup");
     assert!(json.contains("\"version\": 1"), "{json}");
@@ -563,4 +567,375 @@ fn engine_import_backup_rejects_unsupported_version() {
         crate::engine::EngineError::UnsupportedBackupVersion(v)
             if v == BACKUP_SNAPSHOT_VERSION + 1
     ));
+}
+
+#[cfg(feature = "store")]
+fn sample_embedding_bytes(seed: f32) -> Vec<u8> {
+    let raw: Vec<f32> = (0..crate::diarization::EMBEDDING_DIM)
+        .map(|i| ((i as f32 + seed) * 0.01).sin() + 0.05)
+        .collect();
+    let norm = crate::diarization::l2_normalize(&raw).expect("non-zero embedding");
+    crate::diarization::encode_embedding(&norm).expect("encode embedding")
+}
+
+#[cfg(feature = "store")]
+fn sample_speaker_profile(
+    id: EntityId,
+    name: &str,
+    is_self: bool,
+    seed: f32,
+    hlc: Hlc,
+    device: DeviceId,
+) -> SyncedSpeakerProfile {
+    let bytes = sample_embedding_bytes(seed);
+    SyncedSpeakerProfile {
+        id,
+        display_name: name.to_string(),
+        is_self,
+        embedding_b64: SyncedSpeakerProfile::encode_embedding_b64(&bytes),
+        sample_count: 3,
+        updated_at: "2027-01-02T10:00:00".to_string(),
+        stamp: SyncStamp {
+            hlc,
+            device,
+            deleted: false,
+        },
+    }
+}
+
+#[cfg(feature = "store")]
+#[test]
+fn voice_id_and_tape_segments_round_trip_and_preserve_fks() {
+    let device = DeviceId::parse("0123456789abcdef").unwrap();
+    let vault = crate::crypto::VaultKey::from_bytes([9u8; 32]);
+    let self_id = EntityId::new();
+    let alice_id = EntityId::new();
+    let self_profile = sample_speaker_profile(
+        self_id.clone(),
+        "You",
+        true,
+        1.0,
+        Hlc {
+            wall_ms: 1_700_000_000_000,
+            counter: 1,
+        },
+        device.clone(),
+    );
+    let alice_profile = sample_speaker_profile(
+        alice_id.clone(),
+        "Alice",
+        false,
+        2.0,
+        Hlc {
+            wall_ms: 1_700_000_000_000,
+            counter: 2,
+        },
+        device.clone(),
+    );
+    let mut tape = fixture_capture();
+    tape.tags = vec!["tape".to_string()];
+    tape.transcript = Some("[00:00] Alice: Hello there.".to_string());
+    tape.stamp = SyncStamp {
+        hlc: Hlc {
+            wall_ms: 1_700_000_000_000,
+            counter: 3,
+        },
+        device: device.clone(),
+        deleted: false,
+    };
+    tape.ai_stamp = AiStamp {
+        hlc: Hlc {
+            wall_ms: 1_700_000_000_000,
+            counter: 4,
+        },
+        device: device.clone(),
+    };
+    tape.tape_segments = Some(vec![AttributedSegment {
+        seq: 0,
+        start_ms: 0,
+        end_ms: 2_500,
+        cluster_id: 0,
+        speaker_profile_id: Some(alice_id.to_string()),
+        speaker_label: "Alice".to_string(),
+        text: "Hello there.".to_string(),
+    }]);
+
+    let backup = WorkspaceBackup {
+        captures: vec![tape.clone()],
+        events: Vec::new(),
+        tasks: Vec::new(),
+        collections: Vec::new(),
+        trashed_captures: Vec::new(),
+        speaker_profiles: vec![self_profile.clone(), alice_profile.clone()],
+    };
+    let rendered = backup.files().expect("render backup");
+    assert_eq!(rendered.speaker_profile_count, 2);
+    let md = rendered
+        .files
+        .iter()
+        .find(|(p, _)| p.starts_with("captures/"))
+        .map(|(_, c)| c.as_str())
+        .expect("capture markdown");
+    assert!(md.contains("## Transcript"), "{md}");
+    assert!(!md.contains(&alice_profile.embedding_b64), "{md}");
+    assert!(!md.contains("speaker_profile_id"), "{md}");
+    assert!(!md.contains("cluster_id"), "{md}");
+
+    let json = rendered
+        .files
+        .iter()
+        .find(|(p, _)| p == BACKUP_JSON_FILENAME)
+        .map(|(_, c)| c.as_str())
+        .expect("backup.json");
+    let snapshot = BackupSnapshot::from_json(json).expect("parse backup");
+    snapshot.data.validate_ids().expect("validate backup");
+
+    let mut db = crate::store::Database::open_in_memory().expect("open memory db");
+    let target_device = DeviceId::parse("fedcba9876543210").unwrap();
+    let mut engine =
+        crate::engine::SyncEngine::load(&mut db, target_device, vault).expect("load engine");
+    let first = engine
+        .import_backup(&mut db, &snapshot)
+        .expect("first import");
+    assert_eq!(first.speaker_profiles, 2);
+    assert_eq!(first.captures, 1);
+
+    let profiles = db.list_speaker_profiles().expect("list profiles");
+    assert_eq!(profiles.len(), 2);
+    let restored_self = profiles.iter().find(|p| p.id == self_id.as_str()).unwrap();
+    assert!(restored_self.is_self);
+    assert_eq!(restored_self.sample_count, 3);
+    assert_eq!(restored_self.embedding_blob, sample_embedding_bytes(1.0));
+    let restored_alice = profiles.iter().find(|p| p.id == alice_id.as_str()).unwrap();
+    assert!(!restored_alice.is_self);
+    assert_eq!(restored_alice.display_name, "Alice");
+    assert_eq!(restored_alice.embedding_blob, sample_embedding_bytes(2.0));
+
+    let restored_cap = db.list_captures(10).expect("list captures");
+    let segs = restored_cap[0]
+        .tape_segments
+        .as_ref()
+        .expect("tape segments restored");
+    assert_eq!(segs.len(), 1);
+    assert_eq!(
+        segs[0].speaker_profile_id.as_deref(),
+        Some(alice_id.as_str())
+    );
+
+    let second = engine.import_backup(&mut db, &snapshot).expect("re-import");
+    assert_eq!(second.speaker_profiles, 0);
+    assert_eq!(second.captures, 0);
+}
+
+#[cfg(feature = "store")]
+#[test]
+fn desktop_speaker_profile_blob_and_b64_import_and_reject_corrupt_embedding() {
+    let profile_id = EntityId::new();
+    let b64_id = EntityId::new();
+    let cap_id = EntityId::new();
+    let raw_bytes = sample_embedding_bytes(3.0);
+    let b64_bytes = sample_embedding_bytes(4.0);
+    let b64 = SyncedSpeakerProfile::encode_embedding_b64(&b64_bytes);
+    let raw_array = raw_bytes
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!(
+        r#"{{
+          "version": 1,
+          "data": {{
+            "captures": [{{
+              "id": "{cap_id}",
+              "kind": "Voice",
+              "title": "Standup",
+              "body": "",
+              "tags": ["tape"],
+              "tape_segments": [{{
+                "seq": 0,
+                "start_ms": 0,
+                "end_ms": 1500,
+                "cluster_id": 0,
+                "speaker_profile_id": "{profile_id}",
+                "speaker_label": "Sam",
+                "text": "Morning."
+              }}]
+            }}],
+            "events": [],
+            "tasks": [],
+            "collections": [],
+            "trashed_captures": [],
+            "speaker_profiles": [
+              {{
+                "id": "{profile_id}",
+                "display_name": "Sam",
+                "is_self": false,
+                "embedding_blob": [{raw_array}],
+                "sample_count": 2,
+                "hlc": "",
+                "device_id": "",
+                "deleted": false,
+                "updated_at": "2027-01-02T09:00:00"
+              }},
+              {{
+                "id": "{b64_id}",
+                "display_name": "You",
+                "is_self": true,
+                "embedding_b64": "{b64}",
+                "sample_count": 4,
+                "hlc": "",
+                "device_id": "",
+                "deleted": false,
+                "updated_at": "2027-01-02T09:01:00"
+              }}
+            ]
+          }}
+        }}"#
+    );
+    let snapshot = BackupSnapshot::from_json(&json).expect("parse desktop voice backup");
+    snapshot.data.validate_ids().expect("valid voice backup");
+    let mut db = crate::store::Database::open_in_memory().expect("open memory db");
+    let vault = crate::crypto::VaultKey::from_bytes([5u8; 32]);
+    let mut engine = crate::engine::SyncEngine::load(
+        &mut db,
+        DeviceId::parse("0123456789abcdef").unwrap(),
+        vault,
+    )
+    .expect("load engine");
+    let outcome = engine.import_backup(&mut db, &snapshot).expect("import");
+    assert_eq!(outcome.speaker_profiles, 2);
+    assert_eq!(outcome.captures, 1);
+    let restored = db.list_captures(10).unwrap();
+    assert_eq!(
+        restored[0].tape_segments.as_ref().unwrap()[0]
+            .speaker_profile_id
+            .as_deref(),
+        Some(profile_id.as_str())
+    );
+
+    // Corrupt embedding (wrong length) must fail before any write.
+    let bad_id = EntityId::new();
+    let bad_json = format!(
+        r#"{{
+          "version": 1,
+          "data": {{
+            "captures": [],
+            "events": [],
+            "tasks": [],
+            "collections": [],
+            "trashed_captures": [],
+            "speaker_profiles": [{{
+              "id": "{bad_id}",
+              "display_name": "Bad",
+              "is_self": false,
+              "embedding_blob": [1, 2, 3],
+              "sample_count": 1
+            }}]
+          }}
+        }}"#
+    );
+    let bad_snapshot = BackupSnapshot::from_json(&bad_json).expect("parse shape");
+    assert!(bad_snapshot.data.validate_ids().is_err());
+
+    // Non-finite float embedding must also fail validation.
+    let mut nan_bytes = vec![0u8; crate::diarization::EMBEDDING_BYTES];
+    nan_bytes[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    let nan_b64 = SyncedSpeakerProfile::encode_embedding_b64(&nan_bytes);
+    let nan_json = format!(
+        r#"{{
+          "version": 1,
+          "data": {{
+            "captures": [],
+            "events": [],
+            "tasks": [],
+            "collections": [],
+            "trashed_captures": [],
+            "speaker_profiles": [{{
+              "id": "{bad_id}",
+              "display_name": "NaN",
+              "is_self": false,
+              "embedding_b64": "{nan_b64}",
+              "sample_count": 1
+            }}]
+          }}
+        }}"#
+    );
+    let nan_snapshot = BackupSnapshot::from_json(&nan_json).expect("parse nan shape");
+    assert!(nan_snapshot.data.validate_ids().is_err());
+}
+
+#[cfg(feature = "store")]
+#[test]
+fn legacy_backup_without_segments_preserves_local_tape_segments() {
+    let mut db = crate::store::Database::open_in_memory().expect("open memory db");
+    let device = DeviceId::parse("0123456789abcdef").unwrap();
+    let vault = crate::crypto::VaultKey::from_bytes([3u8; 32]);
+    let mut engine = crate::engine::SyncEngine::load(&mut db, device, vault).expect("load engine");
+
+    let mut tape = fixture_capture();
+    tape.tags = vec!["tape".to_string()];
+    tape.transcript = Some("[00:00] Speaker 1: Keep me.".to_string());
+    engine.save_capture(&mut db, &mut tape).expect("save tape");
+    let segs = vec![AttributedSegment {
+        seq: 0,
+        start_ms: 0,
+        end_ms: 1_000,
+        cluster_id: 0,
+        speaker_profile_id: None,
+        speaker_label: "Speaker 1".to_string(),
+        text: "Keep me.".to_string(),
+    }];
+    engine
+        .replace_tape_segments_synced(&mut db, &tape.id, &segs)
+        .expect("store segments");
+    let stored_before = db.list_captures(10).unwrap();
+    assert_eq!(stored_before[0].tape_segments.as_ref(), Some(&segs));
+
+    // Legacy backup omits `speaker_profiles` and `tape_segments` while carrying
+    // a newer winning AI stamp.
+    let newer_ai_wall = stored_before[0].ai_stamp.hlc.wall_ms + 1_000;
+    let legacy_json = format!(
+        r#"{{
+          "version": 1,
+          "data": {{
+            "captures": [{{
+              "id": "{id}",
+              "source_id": "local",
+              "kind": "voice",
+              "title": "Team lunch tomorrow",
+              "summary": "Newer summary",
+              "body": "Kaiya Cafe at 12:30",
+              "ai_status": "completed",
+              "ai_discarded_image": false,
+              "tags": ["tape"],
+              "links": [],
+              "collection_ids": [],
+              "ai_stamp": {{
+                "hlc": {{ "wall_ms": {newer_ai_wall}, "counter": 1 }},
+                "device": "fedcba9876543210"
+              }},
+              "stamp": {{
+                "hlc": {{ "wall_ms": {newer_ai_wall}, "counter": 0 }},
+                "device": "fedcba9876543210",
+                "deleted": false
+              }}
+            }}],
+            "events": [],
+            "tasks": [],
+            "collections": []
+          }}
+        }}"#,
+        id = tape.id
+    );
+    let snapshot = BackupSnapshot::from_json(&legacy_json).expect("parse legacy backup");
+    snapshot.data.validate_ids().expect("valid legacy backup");
+    let outcome = engine.import_backup(&mut db, &snapshot).expect("import");
+    assert_eq!(outcome.captures, 1);
+    let stored_after = db.list_captures(10).unwrap();
+    assert_eq!(stored_after[0].summary, "Newer summary");
+    assert_eq!(
+        stored_after[0].tape_segments.as_ref(),
+        Some(&segs),
+        "legacy backup must not wipe local tape_segments"
+    );
 }

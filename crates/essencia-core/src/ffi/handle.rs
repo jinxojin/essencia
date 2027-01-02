@@ -10,6 +10,7 @@ use crate::derive::smart_rule_matches_capture;
 use crate::domain::{
     Capture, CollectionKind, SyncPrefs, SyncStamp, TAPE_TAG, TAPE_TAG_LEGACY, TaskStatus,
 };
+use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
 use crate::store::Database;
 use crate::sync::EventBatch;
@@ -64,12 +65,46 @@ impl CoreHandle {
     fn load_workspace_backup(&self) -> Result<crate::backup::WorkspaceBackup, CoreError> {
         const BACKUP_LIMIT: usize = 100_000;
         let inner = self.lock()?;
+        let speaker_profiles = inner
+            .db
+            .list_speaker_profiles()?
+            .into_iter()
+            .filter_map(|p| {
+                let id = EntityId::parse(&p.id).ok()?;
+                let hlc = if p.hlc.trim().is_empty() {
+                    Hlc::ZERO
+                } else {
+                    Hlc::decode(p.hlc.trim()).unwrap_or(Hlc::ZERO)
+                };
+                let device = if p.device_id.trim().is_empty() {
+                    DeviceId::legacy()
+                } else {
+                    DeviceId::parse(p.device_id.trim()).unwrap_or_else(|_| DeviceId::legacy())
+                };
+                Some(crate::domain::SyncedSpeakerProfile {
+                    id,
+                    display_name: p.display_name,
+                    is_self: p.is_self,
+                    embedding_b64: crate::domain::SyncedSpeakerProfile::encode_embedding_b64(
+                        &p.embedding_blob,
+                    ),
+                    sample_count: p.sample_count.max(1),
+                    updated_at: p.updated_at,
+                    stamp: crate::domain::SyncStamp {
+                        hlc,
+                        device,
+                        deleted: false,
+                    },
+                })
+            })
+            .collect();
         Ok(crate::backup::WorkspaceBackup {
             captures: inner.db.list_captures(BACKUP_LIMIT)?,
             events: inner.db.list_space_events(BACKUP_LIMIT)?,
             tasks: inner.db.list_tasks(BACKUP_LIMIT)?,
             collections: inner.db.list_collections(BACKUP_LIMIT)?,
             trashed_captures: inner.db.list_trashed_captures(BACKUP_LIMIT)?,
+            speaker_profiles,
         })
     }
 
@@ -1169,6 +1204,7 @@ impl CoreHandle {
             task_count: rendered.task_count as u32,
             collection_count: rendered.collection_count as u32,
             event_count: rendered.event_count as u32,
+            speaker_profile_count: rendered.speaker_profile_count as u32,
         })
     }
 
@@ -1265,6 +1301,7 @@ impl CoreHandle {
             tasks: outcome.tasks as u32,
             collections: outcome.collections as u32,
             events: outcome.events as u32,
+            speaker_profiles: outcome.speaker_profiles as u32,
         })
     }
 

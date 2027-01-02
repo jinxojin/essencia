@@ -539,6 +539,83 @@ fn backup_import_merges_and_is_idempotent() {
 }
 
 #[test]
+fn workspace_backup_ffi_round_trips_speaker_profiles_and_tape_segments() {
+    let (source, _, _) = handle();
+    let profile_id = crate::ids::EntityId::new().to_string();
+    let raw: Vec<f32> = (0..crate::diarization::EMBEDDING_DIM)
+        .map(|i| (i as f32 * 0.02).cos() + 0.1)
+        .collect();
+    let norm = crate::diarization::l2_normalize(&raw).unwrap();
+    let embedding_bytes = crate::diarization::encode_embedding(&norm).unwrap();
+    source
+        .upsert_speaker_profile(
+            profile_id.clone(),
+            "Elena".into(),
+            false,
+            embedding_bytes.clone(),
+            2,
+            "2027-01-02T12:00:00".into(),
+        )
+        .unwrap();
+    let tape = source
+        .save_note("Tape test".into(), "body".into(), None)
+        .unwrap();
+    source
+        .replace_tape_segments(
+            tape.id.clone(),
+            vec![TapeSegmentFfi {
+                seq: 0,
+                start_ms: 0,
+                end_ms: 1_200,
+                cluster_id: 0,
+                speaker_profile_id: Some(profile_id.clone()),
+                speaker_label: "Elena".into(),
+                text: "Hello world.".into(),
+            }],
+        )
+        .unwrap();
+
+    let files = source.render_workspace_backup().unwrap();
+    assert_eq!(files.speaker_profile_count, 1);
+    let json = files
+        .files
+        .iter()
+        .find(|f| f.relative_path == crate::backup::BACKUP_JSON_FILENAME)
+        .unwrap()
+        .contents
+        .clone();
+
+    let (target, _, _) = handle();
+    let outcome = target.import_workspace_backup(json.clone()).unwrap();
+    assert_eq!(outcome.speaker_profiles, 1);
+    assert_eq!(outcome.captures, 1);
+    let profiles = target.list_speaker_profiles().unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].id, profile_id);
+    assert_eq!(profiles[0].display_name, "Elena");
+    assert!(!profiles[0].is_self);
+    assert_eq!(profiles[0].sample_count, 2);
+    let stored = target
+        .workspace()
+        .lock()
+        .unwrap()
+        .db
+        .list_speaker_profiles()
+        .unwrap();
+    assert_eq!(stored[0].embedding_blob, embedding_bytes);
+    let segs = target.list_tape_segments(tape.id).unwrap();
+    assert_eq!(segs.len(), 1);
+    assert_eq!(
+        segs[0].speaker_profile_id.as_deref(),
+        Some(profile_id.as_str())
+    );
+
+    let again = target.import_workspace_backup(json).unwrap();
+    assert_eq!(again.speaker_profiles, 0);
+    assert_eq!(again.captures, 0);
+}
+
+#[test]
 fn trash_expired_purge_and_empty_trash() {
     let (handle, _, _) = handle();
     let old = handle.save_note("Old".into(), "x".into(), None).unwrap();

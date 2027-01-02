@@ -145,7 +145,8 @@ internal fun SettingsStoragePage(
                     }
                     val counts = run.counts
                     val total = counts.captures + counts.trashedCaptures +
-                        counts.tasks + counts.collections + counts.events
+                        counts.tasks + counts.collections + counts.events +
+                        counts.speakerProfiles
                     backupImportResult = buildString {
                         if (total == 0u) {
                             append("Already up to date. Nothing new to import")
@@ -157,6 +158,10 @@ internal fun SettingsStoragePage(
                             append(" · ${counts.tasks} tasks")
                             append(" · ${counts.collections} collections")
                             append(" · ${counts.events} events")
+                            if (counts.speakerProfiles > 0u) {
+                                val label = if (counts.speakerProfiles == 1u) "voice" else "voices"
+                                append(" · ${counts.speakerProfiles} $label")
+                            }
                         }
                         val media = run.media
                         if (!media.folderFound) {
@@ -373,7 +378,13 @@ internal fun SettingsStoragePage(
                         "${outcome.captureCount} captures · " +
                         "${outcome.taskCount} tasks · " +
                         "${outcome.collectionCount} collections · " +
-                        "${outcome.eventCount} events\n" +
+                        "${outcome.eventCount} events" +
+                        if (outcome.speakerProfileCount > 0) {
+                            val label = if (outcome.speakerProfileCount == 1) "voice" else "voices"
+                            " · ${outcome.speakerProfileCount} $label"
+                        } else {
+                            ""
+                        } + "\n" +
                         if (outcome.mediaIncluded) {
                             "Media: ${outcome.mediaCount} files · " +
                                 "${formatBytes(outcome.mediaBytes)}" +

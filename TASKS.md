@@ -830,3 +830,9 @@ connected. Evidence: `docs/DEVICE_VERIFICATION.md` Results log,
   Closed poison-event isolation (row 3), PR #27 (`stats.blob_failed`
   and `BlobWant` ordering), and PR #37 (transport concurrency and
   admission caps).
+- [x] **Batch 4b — `speaker_profiles` & `tape_segments` v1 backup parity:**
+  Added `#[serde(default)]` `speaker_profiles` (compact `embedding_b64`,
+  accepting legacy `embedding_blob`) and `tape_segments` to `backup.json`
+  v1, pre-write validation, restore-before-captures FK order, legacy
+  backup segment preservation, FFI/Android Storage voice counts, and
+  cross-platform round-trip tests.
