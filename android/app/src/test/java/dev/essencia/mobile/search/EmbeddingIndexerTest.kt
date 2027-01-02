@@ -56,10 +56,21 @@ class EmbeddingIndexerTest {
      *  inside every [embedText] call so a test can flip the active
      *  semantic model mid-embed (the 2026-12-24 race). */
     private inner class FakeBackend(
-        private var inputsRemaining: Int = 0,
+        inputsRemaining: Int = 0,
         private val embedFails: Boolean = false,
+        /** Scripted embed result per input text (default: a usable
+         *  vector). Lets a test hand one capture a bad vector. */
+        private val vectorForText: ((String) -> List<Float>)? = null,
+        /** Capture ids whose upsert throws, as a core rejection or a
+         *  store failure would. */
+        private val failUpsertFor: Set<String> = emptySet(),
         private val onEmbed: (() -> Unit)? = null,
     ) : EmbeddingIndexBackend {
+        /** Captures still in the staleness queue, oldest first: an
+         *  input leaves only when its upsert succeeds, exactly like
+         *  the core queue — a skipped capture is re-listed. */
+        private val pending =
+            (1..inputsRemaining).map { "cap-$it" }.toMutableList()
         val upserts = mutableListOf<Triple<String, String, String>>()
         val listModelIds = mutableListOf<String>()
         var listCalls = 0
@@ -75,15 +86,14 @@ class EmbeddingIndexerTest {
         override fun listEmbedInputs(modelId: String, limit: UInt): List<EmbedInputFfi> {
             listCalls++
             listModelIds += modelId
-            val batch = (1..inputsRemaining.coerceAtMost(limit.toInt())).map { index ->
+            return pending.take(limit.toInt()).map { captureId ->
+                val index = captureId.removePrefix("cap-")
                 EmbedInputFfi(
-                    captureId = "cap-$index",
+                    captureId = captureId,
                     contentHash = "hash-$index",
                     text = "text-$index",
                 )
             }
-            inputsRemaining -= batch.size
-            return batch
         }
 
         override fun upsertCaptureEmbedding(
@@ -92,7 +102,11 @@ class EmbeddingIndexerTest {
             contentHash: String,
             vector: List<Float>,
         ) {
+            if (captureId in failUpsertFor) {
+                throw IllegalStateException("embedding vector rejected")
+            }
             upserts += Triple(captureId, modelId, contentHash)
+            pending.remove(captureId)
         }
 
         override fun hybridSearch(
@@ -128,10 +142,10 @@ class EmbeddingIndexerTest {
         }
 
         override fun embedText(isQuery: Boolean, text: String): List<Float> {
-            if (embedFails) throw IllegalStateException("embedding engine unavailable")
             embedCalls++
+            if (embedFails) throw IllegalStateException("embedding engine unavailable")
             onEmbed?.invoke()
-            return listOf(0.25f, 0.75f)
+            return vectorForText?.invoke(text) ?: listOf(0.25f, 0.75f)
         }
     }
 
@@ -486,6 +500,105 @@ class EmbeddingIndexerTest {
             assertEquals(listOf("cap-hybrid"), duringAsk.map { it.id })
             assertEquals(1, backend.hybridCalls)
             assertEquals(1, backend.embedCalls)
+            job.cancel()
+        }
+    }
+
+    // -- Embedding vector hygiene ------------------------------------------
+
+    @Test
+    fun usableEmbeddingVectorRequiresFiniteNonZeroDirection() {
+        assertFalse(isUsableEmbeddingVector(emptyList()))
+        assertFalse(isUsableEmbeddingVector(listOf(0f, 0f)))
+        assertFalse(isUsableEmbeddingVector(listOf(Float.NaN, 1f)))
+        assertFalse(isUsableEmbeddingVector(listOf(1f, Float.POSITIVE_INFINITY)))
+        assertFalse(isUsableEmbeddingVector(listOf(Float.NEGATIVE_INFINITY, 0f)))
+        // Magnitude alone never disqualifies: the core normalizes.
+        assertTrue(isUsableEmbeddingVector(listOf(3e20f, 4e20f)))
+        assertTrue(isUsableEmbeddingVector(listOf(3e-30f, 4e-30f)))
+        assertTrue(isUsableEmbeddingVector(listOf(0.25f, 0.75f)))
+    }
+
+    @Test
+    fun backfillSkipsOneBadVectorAndIndexesTheRest() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            // 10 queued captures (more than one batch of 8); the
+            // oldest embeds to a NaN vector. It must be skipped for
+            // this burst — not abort it, and not loop it forever via
+            // re-listing — while every later capture still indexes.
+            val backend = FakeBackend(
+                inputsRemaining = 10,
+                vectorForText = { text ->
+                    if (text == "text-1") listOf(Float.NaN, 0f) else listOf(0.25f, 0.75f)
+                },
+            )
+            val indexer = testIndexer(scope, backend)
+            indexer.runBackfill()
+            assertEquals(
+                (2..10).map { "cap-$it" },
+                backend.upserts.map { it.first },
+            )
+            indexer.dispose()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun backfillSkipsOneRejectedUpsertAndIndexesTheRest() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            // The core rejecting the oldest capture's vector (or any
+            // per-capture store failure) must not wedge the queue.
+            val backend = FakeBackend(
+                inputsRemaining = 10,
+                failUpsertFor = setOf("cap-1"),
+            )
+            val indexer = testIndexer(scope, backend)
+            indexer.runBackfill()
+            assertEquals(
+                (2..10).map { "cap-$it" },
+                backend.upserts.map { it.first },
+            )
+            indexer.dispose()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun backfillStopsAfterABatchOfConsecutiveFailures() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            // Every embed throws (engine down): the burst stops after
+            // one batch of consecutive failures instead of trying to
+            // embed the whole vault.
+            val backend = FakeBackend(inputsRemaining = 20, embedFails = true)
+            val indexer = testIndexer(scope, backend)
+            indexer.runBackfill()
+            assertEquals(8, backend.embedCalls)
+            assertTrue(backend.upserts.isEmpty())
+            indexer.dispose()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun searchNeverCachesOrFusesAnUnusableQueryVector() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend(
+                vectorForText = { listOf(0f, 0f) },
+            )
+            val indexer = testIndexer(scope, backend)
+            val results = indexer.searchHybridOrFts("hello", 100u)
+            assertEquals(listOf("cap-fts"), results.map { it.id })
+            assertEquals(0, backend.hybridCalls)
+            assertEquals(0, indexer.queryCache.size)
+            indexer.dispose()
             job.cancel()
         }
     }

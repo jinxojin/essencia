@@ -42,6 +42,18 @@ fun canRunBackgroundIndex(
     isAskBusy: Boolean,
 ): Boolean = isForeground && !isProcessing && !isRecording && !isAskBusy
 
+/** Pure embedding-vector hygiene gate: a vector is usable only when it
+ *  is non-empty, every component is finite, and at least one component
+ *  is non-zero (it has a direction). The core rejects anything else on
+ *  upsert and ignores it as a query; checking here lets the indexer
+ *  skip one bad capture and keep indexing the rest instead of letting
+ *  the rejection abort the burst — the staleness queue is oldest
+ *  first, so an unskipped bad capture would block every later one on
+ *  every retry. Magnitude is not checked: finite extremes normalize
+ *  correctly in the core. Unit-tested without Android. */
+fun isUsableEmbeddingVector(vector: List<Float>): Boolean =
+    vector.isNotEmpty() && vector.all { it.isFinite() } && vector.any { it != 0f }
+
 /**
  * LRU cache of query vectors (ADR-0109 §3): keyed by model id plus the
  * normalized (trimmed, lowercase) query, capped at [maxEntries] —
@@ -272,6 +284,20 @@ class EmbeddingIndexer(
      */
     suspend fun runBackfill() {
         var didWork = false
+        // Captures skipped this burst (unusable vector, or an embed /
+        // upsert failure): they stay in the staleness queue for the
+        // next burst, but must not be re-listed inside this one — the
+        // queue is oldest first, so without this set a single bad
+        // capture at the head would loop the burst forever and no
+        // later capture would ever index.
+        val skippedThisRun = mutableSetOf<String>()
+        // Consecutive unexpected embed/upsert failures. One bad
+        // capture is skipped (above); a full batch of failures in a
+        // row is systemic (engine or store down), so the burst stops
+        // instead of embedding the whole vault into a dead store.
+        // Unusable vectors do not count: they are per-capture and
+        // already known-bad.
+        var consecutiveFailures = 0
         try {
             while (gateOpen()) {
                 // Pin the model id for this batch (2026-12-23 audit):
@@ -286,7 +312,7 @@ class EmbeddingIndexer(
                 // id pinned above.
                 val inputs = withContext(ioDispatcher) {
                     backend.listEmbedInputs(batchModelId, batchSize)
-                }
+                }.filter { it.captureId !in skippedThisRun }
                 if (inputs.isEmpty()) break
                 if (!didWork) {
                     idleJob?.cancel()
@@ -299,21 +325,41 @@ class EmbeddingIndexer(
                     // next trigger resumes from the staleness queue.
                     if (!gateOpen()) return
                     if (modelId != batchModelId) return
-                    val vector = withContext(ioDispatcher) {
-                        backend.embedText(isQuery = false, text = input.text)
-                    }
-                    // Re-check after the engine call (2026-12-24 audit):
-                    // a semantic switch landing mid-embed must never
-                    // upsert this batch's vectors under the new model's
-                    // id.
-                    if (modelId != batchModelId) return
-                    withContext(ioDispatcher) {
-                        backend.upsertCaptureEmbedding(
-                            captureId = input.captureId,
-                            modelId = batchModelId,
-                            contentHash = input.contentHash,
-                            vector = vector,
-                        )
+                    try {
+                        val vector = withContext(ioDispatcher) {
+                            backend.embedText(isQuery = false, text = input.text)
+                        }
+                        // Re-check after the engine call (2026-12-24 audit):
+                        // a semantic switch landing mid-embed must never
+                        // upsert this batch's vectors under the new model's
+                        // id.
+                        if (modelId != batchModelId) return
+                        if (!isUsableEmbeddingVector(vector)) {
+                            // The core would reject this vector; skip
+                            // the capture for this burst and index the
+                            // rest of the batch.
+                            skippedThisRun += input.captureId
+                            consecutiveFailures = 0
+                            continue
+                        }
+                        withContext(ioDispatcher) {
+                            backend.upsertCaptureEmbedding(
+                                captureId = input.captureId,
+                                modelId = batchModelId,
+                                contentHash = input.contentHash,
+                                vector = vector,
+                            )
+                        }
+                        consecutiveFailures = 0
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // One capture's embed/upsert failure (including
+                        // a core rejection) never wedges the burst:
+                        // skip it this run and continue with the rest.
+                        skippedThisRun += input.captureId
+                        consecutiveFailures++
+                        if (consecutiveFailures >= batchSize.toInt()) return
                     }
                 }
             }
@@ -374,7 +420,9 @@ class EmbeddingIndexer(
             }
             engineResident = true
             scheduleIdleUnload()
-            if (modelId != queryModelId) {
+            if (modelId != queryModelId || !isUsableEmbeddingVector(computed)) {
+                // A directionless query vector (failed embed) is
+                // never cached and never fused: plain FTS5 answers.
                 return withContext(ioDispatcher) {
                     ftsSearch(trimmed, limit)
                 }

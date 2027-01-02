@@ -720,7 +720,9 @@ impl CoreHandle {
     }
 
     /// Stores one capture's embedding vector for `model_id` (ADR-0109
-    /// Phase 2). The core L2-normalizes defensively before persisting;
+    /// Phase 2). The core L2-normalizes defensively before persisting
+    /// and rejects an empty, all-zero, or non-finite vector (nothing
+    /// is written; the capture stays in the staleness queue);
     /// `content_hash` must be the hash of the canonical embedding text
     /// the vector was computed from, so later edits mark it stale.
     pub fn upsert_capture_embedding(
@@ -752,7 +754,9 @@ impl CoreHandle {
     /// Hybrid search (ADR-0109 §3): FTS5 BM25 fused with the exact-cosine
     /// semantic leg over `model_id` embeddings by Reciprocal Rank Fusion.
     /// An empty `query_vec` (no embedding model installed / no query
-    /// vector yet) falls back transparently to plain FTS5.
+    /// vector yet) falls back transparently to plain FTS5, as does an
+    /// all-zero or non-finite one; a usable `query_vec` is L2-normalized
+    /// in the core before scoring.
     pub fn search_captures_hybrid(
         &self,
         query: String,

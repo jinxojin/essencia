@@ -82,10 +82,15 @@ pub fn format_embedding_input(profile: EmbeddingProfile, is_query: bool, text: &
 /// MRL finalize (ADR-0109 §2): truncate to `target_dims`, then
 /// L2-normalize — reusing the core's single normalization helper so storage
 /// and query vectors share one code path. `target_dims = 0` yields an empty
-/// vector; `target_dims >= raw.len()` keeps every dimension.
+/// vector; `target_dims >= raw.len()` keeps every dimension. A raw vector
+/// with no usable direction (all-zero or non-finite components) finalizes
+/// to all zeros: the core rejects it on upsert and ignores it as a query,
+/// so a failed embed can never persist or rank.
 pub fn finalize_embedding(raw: &[f32], target_dims: usize) -> Vec<f32> {
     let mut out: Vec<f32> = raw.iter().copied().take(target_dims).collect();
-    essencia_core::search_hybrid::l2_normalize(&mut out);
+    // Invalid raw vectors finalize to zeros (see above); the upsert /
+    // query guards downstream reject them, so the result is unused.
+    let _ = essencia_core::search_hybrid::l2_normalize(&mut out);
     out
 }
 
@@ -132,6 +137,14 @@ mod tests {
         // All-zero / empty raw vectors normalize to themselves (no NaN).
         assert_eq!(finalize_embedding(&[0.0, 0.0], 2), vec![0.0, 0.0]);
         assert!(finalize_embedding(&[], 4).is_empty());
+        // Non-finite raw components finalize to zeros, never NaN/inf.
+        assert_eq!(finalize_embedding(&[f32::NAN, 1.0], 2), vec![0.0, 0.0]);
+        assert_eq!(finalize_embedding(&[f32::INFINITY, 0.0], 2), vec![0.0, 0.0]);
+        // Finite extremes normalize by direction, not magnitude.
+        let huge = finalize_embedding(&[3e20, 4e20], 2);
+        assert!((huge[0] - 0.6).abs() < 1e-6 && (huge[1] - 0.8).abs() < 1e-6);
+        let tiny = finalize_embedding(&[3e-30, 4e-30], 2);
+        assert!((tiny[0] - 0.6).abs() < 1e-6 && (tiny[1] - 0.8).abs() < 1e-6);
     }
 
     #[test]

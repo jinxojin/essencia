@@ -1189,6 +1189,30 @@ fn ffi_embedding_queue_stats_and_hybrid_search() {
     assert_eq!(candidates.len(), 1);
     assert!((candidates[0].score - 1.0).abs() < 1e-6);
 
+    // An invalid vector is rejected over the FFI surface too (no row
+    // written, previous row preserved), and a non-finite query vector
+    // degrades hybrid search to plain FTS5 instead of ranking noise.
+    assert!(
+        handle
+            .upsert_capture_embedding(
+                saved.id.clone(),
+                "model-a".to_string(),
+                "hash".to_string(),
+                vec![f32::NAN, 0.0],
+            )
+            .is_err()
+    );
+    let degraded = handle
+        .search_captures_hybrid(
+            "canal".to_string(),
+            vec![f32::INFINITY, 0.0],
+            "model-a".to_string(),
+            10,
+        )
+        .unwrap();
+    assert_eq!(degraded.len(), 1);
+    assert_eq!(degraded[0].id, saved.id);
+
     // An unknown capture id fails honestly (foreign key), never fabricates.
     assert!(
         handle
