@@ -1211,259 +1211,29 @@ internal fun EssenciaScaffoldScreen(
             modifier = Modifier.weight(1f),
             tabContent = { tab -> tabContent(tab) },
         ) {
-        // Inspector resolution (ADR-0076) + parity context (ADR-0086):
-        // the fetch/edit bodies live in InspectorState (Pass 3); these
-        // effects are the composition hooks.
-        LaunchedEffect(inspectorId, notes, handle, inspectorState) {
-            inspectorState.resolveNote(inspectorId, notes, handle)
-            if (inspectorState.fetchedNote?.takeIf { it.id == inspectorId } == null) {
-                pendingInspectorSeekMs = null
-            }
-        }
-        LaunchedEffect(inspectorId, handle, inspectorState) {
-            inspectorState.loadInspectorContext(inspectorId, handle)
-        }
-        val inspectorNote = inspectorState.fetchedNote?.takeIf { it.id == inspectorId }
-        val speakerModelsKey by remember(modelsController) {
-            modelsController.state
-                .map {
-                    Triple(
-                        it.diarizationInstalled,
-                        it.customSpeakerEmbedding?.storedFileName,
-                        it.customSpeakerEmbeddingPresent,
-                    )
-                }
-                .distinctUntilChanged()
-        }.collectAsState(initial = null)
-        val engineAvailabilityKey by remember(modelsController) {
-            modelsController.state
-                .map { state ->
-                    listOf(
-                        state.activeTextModelReady,
-                        state.activeTextModelKey,
-                        state.litertBuiltinInstalled,
-                        state.litertImports.map { it.fileName },
-                        state.customEndpoint,
-                        state.customEndpointHasApiKey,
-                    )
-                }
-                .distinctUntilChanged()
-        }.collectAsState(initial = null)
-        var engineAvailability by remember { mutableStateOf(ProcessEngineAvailability()) }
-        LaunchedEffect(inspectorId, engineAvailabilityKey, processor) {
-            if (inspectorId != null) {
-                engineAvailability = processor.probeEngineAvailability()
-            }
-        }
-        if (inspectorNote != null) {
-            CaptureInspectorSheet(
-                note = inspectorNote,
-                speakerModelsKey = speakerModelsKey,
-                engineAvailability = engineAvailability,
-                processing = processor.processingNoteId == inspectorNote.id,
-                // Queue membership (2026-12-27): a capture waiting in the
-                // auto-process queue is a Stop target too, before any
-                // engine run starts.
-                queued = inspectorQueuedIds.contains(inspectorNote.id),
-                stopProcessing = { processor.cancelProcessing(inspectorNote.id) },
-                // Live stage row (ADR-0111 Phase 1): only this
-                // capture's run renders; other captures' progress
-                // never leaks into the sheet.
-                processingStage = inspectorProcessingStage?.takeIf {
-                    it.captureId == inspectorNote.id
-                },
-                processEnabled = transport != null &&
-                    processor.processingNoteId == null &&
-                    // A generating Ask turn holds the engine
-                    // (ADR-0109 §4): manual Process waits too.
-                    !askGenerating,
-                imageFile = inspectorNote.imageAsset?.let {
-                    File(context.filesDir, "blobs/$it")
-                },
-                // Non-destructive auto-discard (2026-12-18): the
-                // preserved blob of a hidden screenshot, when the
-                // local store still names one that exists on disk.
-                discardedImageFile = DiscardedImageStore
-                    .savedHash(context, inspectorNote.id)
-                    ?.let { File(context.filesDir, "blobs/$it") }
-                    ?.takeIf { it.isFile },
-                onRestoreDiscardedImage = {
-                    processor.restoreDiscardedImage(inspectorNote)
-                },
-                audioFile = resolvePlayableAudio(
-                    inspectorNote.audioPath,
-                    inspectorNote.audioAsset,
-                    File(context.filesDir, "blobs"),
-                ),
-                onProcess = {
-                    processor.processNote(inspectorNote) {
-                        scope.launch {
-                            inspectorState.refreshOpenInspector(inspectorNote.id)
-                        }
-                    }
-                },
-                onProcessWithOverride = { override ->
-                    processor.processNote(inspectorNote, override) {
-                        scope.launch {
-                            inspectorState.refreshOpenInspector(inspectorNote.id)
-                        }
-                    }
-                },
-                onTrash = {
-                    // Trash with one-tap undo (2026-12-23 Bucket 2):
-                    // the pill floats above the dock for 5 s; Undo
-                    // restores the capture through the same processor
-                    // path the Trash screen uses.
-                    val trashedNote = inspectorNote
-                    processor.trashNote(trashedNote)
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                    AppToasts.notify(
-                        context = context,
-                        text = "Moved to Trash.",
-                        showCopy = false,
-                        actionLabel = "Undo",
-                        onAction = {
-                            processor.restoreNote(trashedNote)
-                            AppToasts.notify(
-                                context = context,
-                                text = "Restored from Trash.",
-                                showCopy = false,
-                            )
-                        },
-                        durationMs = 5_000L,
-                    )
-                },
-                onRestore = {
-                    processor.restoreNote(inspectorNote)
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                    AppToasts.notify(
-                        context = context,
-                        text = "Restored from Trash.",
-                        showCopy = false,
-                    )
-                },
-                onDeleteForever = {
-                    processor.deleteCaptureForever(inspectorNote)
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                },
-                onClose = {
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                },
-                shareMarkdown = {
-                    handle?.let { current ->
-                        runCatching {
-                            current.renderCaptureMarkdown(inspectorNote.id)
-                        }.getOrNull()
-                    }
-                },
-                // Tape speaker chips (ADR-0112 Slice 3): the inspector
-                // owns rename/remember/merge over the same handle and the
-                // shared sherpa extractor for "Remember this voice".
-                tapeSpeakerCore = handle,
-                tapeSpeakerDiarizer = remember { SherpaOnnxSpeakerDiarizer() },
-                onTapeTranscriptUpdated = { updated ->
-                    inspectorState.onTranscriptUpdated(inspectorNote.id, updated)
-                },
-                // ADR-0113: an Ask-citation tap seeks the player once on
-                // audio load; the sheet hands the offset back so reopening
-                // from Library/Search never re-seeks.
-                initialSeekMs = pendingInspectorSeekMs,
-                onInitialSeekConsumed = { pendingInspectorSeekMs = null },
-                tapeAskBackend = askBackend,
-                // Ask Vault handoff (2026-12-30 Pass 1.3): seed the
-                // vault session with the tape's carried conversation
-                // (turns, seek anchor, draft); the inspector closes
-                // first (never auto-submit).
-                onOpenInAskVault = { handoff ->
-                    askVaultController.seedFromTapeConversation(handoff)
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                    searchQuery = handoff.draftQuestion.trim()
-                    destination = EssenciaDestination.Search
-                    askMode = true
-                    searchActive = true
-                },
-                onOpenLocalModels = {
-                    // Settings > Local Models (same CTA as the vault's
-                    // no-model state, ADR-0109 §5); close the sheet first.
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                    destination = EssenciaDestination.Settings
-                    settingsPageName = SettingsPage.LocalModels.name
-                },
-                collections = session.collections,
-                onToggleCollection = { collection, member ->
-                    val ids = inspectorNote.collectionIds.toMutableList()
-                    if (member) {
-                        ids.remove(collection.id)
-                    } else {
-                        ids.add(collection.id)
-                    }
-                    // Toggle changes live membership — refresh the
-                    // Collections row counts once the write lands.
-                    processor.setCaptureCollections(inspectorNote, ids) {
-                        session.loadCollectionCounts()
-                    }
-                },
-                tasks = inspectorState.inspectorContext?.tasks ?: emptyList(),
-                smartCollections = session.collections.filter { it.kind == "smart" },
-                smartCounts = inspectorState.inspectorContext?.smartCounts?.associate {
-                    it.collectionId to it.count.toInt()
-                } ?: emptyMap(),
-                smartMembershipIds = inspectorState.inspectorContext?.smartCollectionIds?.toSet()
-                    ?: emptySet(),
-                onToggleTask = { task ->
-                    // Named onUpdated (2026-12-24 audit): the trailing
-                    // lambda now binds to beatDelayMs, so the reload
-                    // callback must stay named.
-                    session.toggleTask(task, processor, onUpdated = {
-                        inspectorState.reloadInspectorContext(inspectorNote.id)
-                    })
-                },
-                onDeleteTask = { task ->
-                    session.deleteTask(task, processor) {
-                        inspectorState.reloadInspectorContext(inspectorNote.id)
-                    }
-                },
-                onSetTaskDue = { task, date, time ->
-                    session.saveTask(
-                        taskWithManualDue(task, date, time, LocalDateTime.now()),
-                        processor,
-                    ) {
-                        inspectorState.reloadInspectorContext(inspectorNote.id)
-                    }
-                },
-                onClearTaskDue = { task ->
-                    session.saveTask(
-                        taskWithClearedDue(task),
-                        processor,
-                    ) {
-                        inspectorState.reloadInspectorContext(inspectorNote.id)
-                    }
-                },
-                onOpenCapture = {
-                    pendingInspectorSeekMs = null
-                    inspectorId = it
-                },
-                onSaveEdit = { title, body ->
-                    inspectorState.saveEdit(inspectorNote, title, body, handle)
-                },
-                onTagClick = { tag ->
-                    pendingInspectorSeekMs = null
-                    inspectorId = null
-                    searchQuery = tag
-                    destination = EssenciaDestination.Search
-                    searchActive = true
-                    // A tag is a Find query: never carry an Ask-mode
-                    // dock session into it.
-                    askMode = false
-                },
-            )
-        }
+        ScaffoldInspectorHost(
+            inspectorId = inspectorId,
+            onInspectorIdChange = { inspectorId = it },
+            notes = notes,
+            handle = handle,
+            transport = transport,
+            inspectorState = inspectorState,
+            modelsController = modelsController,
+            processor = processor,
+            session = session,
+            askBackend = askBackend,
+            askVaultController = askVaultController,
+            askGenerating = askGenerating,
+            inspectorQueuedIds = inspectorQueuedIds,
+            inspectorProcessingStage = inspectorProcessingStage,
+            pendingInspectorSeekMs = pendingInspectorSeekMs,
+            onPendingInspectorSeekMsChange = { pendingInspectorSeekMs = it },
+            onSearchQueryChange = { searchQuery = it },
+            onDestinationChange = { destination = it },
+            onAskModeChange = { askMode = it },
+            onSearchActiveChange = { searchActive = it },
+            onSettingsPageNameChange = { settingsPageName = it },
+        )
         }
         }
         // Meeting recording sheet (ADR-0111 Phase 1 Slice B): Save
@@ -1488,123 +1258,27 @@ internal fun EssenciaScaffoldScreen(
                 },
             )
         }
-        // Floating dock stack (2026-12-24 switcher handout): the
-        // Search | Ask Vault switcher floats above the dock on the
-        // Search tab. Both sit in one bottom-aligned Column, so the
-        // dock's existing `sm` top padding floats the capsule cleanly
-        // above it and a single `imePadding` on the Column rises the
-        // switcher + dock together as one locked unit when the typing
-        // dock opens (search mode only, ADR-0016).
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .then(
-                    if (searchActive && destination == EssenciaDestination.Search) {
-                        Modifier.imePadding()
-                    } else {
-                        Modifier
-                    },
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // The capsule slides up above the dock when the Search tab
-            // opens and slides back down when it closes (2026-12-24
-            // micro-interactions handout).
-            AnimatedVisibility(
-                visible = destination == EssenciaDestination.Search,
-                enter = fadeIn(tween(170, easing = EssenciaMotion.EaseOut)) +
-                    slideInVertically(
-                        animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
-                    ) { it / 2 },
-                exit = fadeOut(tween(120)) +
-                    slideOutVertically(animationSpec = tween(EssenciaMotion.EXIT_MS)) { it / 2 },
-            ) {
-                SearchModeSwitcher(
-                    askMode = askMode,
-                    // Pure mode switch (2026-12-24 handout): the typed
-                    // query survives the switch, never auto-submitted.
-                    onSelectAskMode = { targetAsk -> askMode = targetAsk },
-                    // Floating [New] pill (2026-12-30 Pass 1.6): only while
-                    // Ask Vault holds a chat; wipes the dock field and the
-                    // ephemeral session.
-                    showNewChat = askMode && askHasChat,
-                    onNewChat = {
-                        searchQuery = ""
-                        askVaultController.reset()
-                    },
-                )
-            }
-            EssenciaBottomBar(
-                destination = destination,
-                onSelect = { tabSwipe.selectDestinationAnimated(it) },
-                // Highlight anticipates the swipe target (2026-12-15):
-                // moves at the deadzone, settles when the gesture ends.
-                highlightDestination = tabSwipe.highlightDestination,
-                searchActive = searchActive && destination == EssenciaDestination.Search,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                // The back arrow collapses the typing dock in both
-                // modes and keeps the current mode (2026-12-24
-                // handout): mode switching belongs to the switcher
-                // above the dock.
-                onCloseSearch = closeSearchDock,
-                // Never clobbers askMode (2026-12-24 handout): the dock
-                // opens in whichever mode the capsule shows — preserved
-                // Ask Vault when inference was hot, Search otherwise.
-                onActivateSearch = { searchActive = true },
-                searchFocusRequester = searchFocusRequester,
-                askMode = askMode,
-                askGenerating = askGenerating,
-                onSubmitAsk = submitSearchAsAsk,
-                onStopAsk = { askVaultController.stop() },
-            )
-        }
-        // Floating bottom overlay (2026-12-15): clipboard card +
-        // global toast stacked just above the dock — every banner/
-        // toast in the app floats here, never inline in content.
-        // Search tab (2026-12-24 handout): extra clearance inside
-        // ScaffoldFloatingBanners keeps the banners above the
-        // Search | Ask Vault switcher, and the Column's imePadding
-        // rides them above the keyboard while the typing dock is open.
-        ScaffoldFloatingBanners(
+        ScaffoldBottomDock(
+            destination = destination,
+            tabSwipe = tabSwipe,
+            searchActive = searchActive,
+            onSearchActiveChange = { searchActive = it },
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            closeSearchDock = closeSearchDock,
+            searchFocusRequester = searchFocusRequester,
+            askMode = askMode,
+            onAskModeChange = { askMode = it },
+            askHasChat = askHasChat,
+            askGenerating = askGenerating,
+            askVaultController = askVaultController,
+            submitSearchAsAsk = submitSearchAsAsk,
             processor = processor,
-            isSearchTab = destination == EssenciaDestination.Search,
-            // Orphaned meeting drafts (ADR-0111 Phase 1 Slice B):
-            // Save repairs + saves every draft and opens the last
-            // saved capture; Discard deletes them all; × defers.
-            orphanDraftCount = orphanDrafts.size,
-            onSaveOrphanDrafts = {
-                orphanDrafts.forEach { draft ->
-                    MeetingRecorderController.saveOrphanDraft(
-                        scope = scope,
-                        context = context,
-                        handle = handle,
-                        processor = processor,
-                        draft = draft,
-                        onSaved = { savedId ->
-                            pendingInspectorSeekMs = null
-                            inspectorId = savedId
-                        },
-                    )
-                }
-                orphanDrafts = emptyList()
-            },
-            onDiscardOrphanDrafts = {
-                orphanDrafts.forEach { draft ->
-                    MeetingRecorderController.discardOrphanDraft(draft)
-                }
-                orphanDrafts = emptyList()
-            },
-            onDismissOrphanDrafts = { orphanDrafts = emptyList() },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .then(
-                    if (searchActive && destination == EssenciaDestination.Search) {
-                        Modifier.imePadding()
-                    } else {
-                        Modifier
-                    },
-                ),
+            handle = handle,
+            orphanDrafts = orphanDrafts,
+            onClearOrphanDrafts = { orphanDrafts = emptyList() },
+            onInspectorIdChange = { inspectorId = it },
+            onPendingInspectorSeekMsChange = { pendingInspectorSeekMs = it },
         )
     }
 }
