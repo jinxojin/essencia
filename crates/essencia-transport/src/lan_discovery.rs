@@ -166,17 +166,26 @@ fn parse_resolved(resolved: &ResolvedService) -> Option<(EndpointId, BTreeSet<So
 
     let mut addrs: BTreeSet<SocketAddr> = BTreeSet::new();
     if let Some(txt) = resolved.txt_properties.get_property_val_str("addrs") {
-        for part in txt.split(',').take(MAX_ADDRS) {
+        // Filter before capping: junk entries must not crowd valid
+        // addresses out of the cap. Stop once the cap is full so a
+        // bloated record still costs bounded work.
+        for part in txt.split(',') {
+            if addrs.len() >= MAX_ADDRS {
+                break;
+            }
             if let Ok(addr) = part.trim().parse::<SocketAddr>()
                 && !addr.ip().is_unspecified()
+                && addr.port() != 0
             {
                 addrs.insert(addr);
             }
         }
     }
-    for ip in resolved.addresses.iter().map(|scoped| scoped.to_ip_addr()) {
-        if !ip.is_unspecified() && addrs.len() < MAX_ADDRS {
-            addrs.insert(SocketAddr::new(ip, resolved.port));
+    if resolved.port != 0 {
+        for ip in resolved.addresses.iter().map(|scoped| scoped.to_ip_addr()) {
+            if !ip.is_unspecified() && addrs.len() < MAX_ADDRS {
+                addrs.insert(SocketAddr::new(ip, resolved.port));
+            }
         }
     }
     if addrs.is_empty() {
@@ -303,6 +312,90 @@ mod tests {
         );
         let (_, addrs) = parse_resolved(&resolved).unwrap();
         assert!(addrs.contains(&"198.51.100.7:5000".parse().unwrap()));
+    }
+
+    #[test]
+    fn parse_filters_txt_addrs_before_capping() {
+        // Junk entries ahead of the cap must not starve valid addresses
+        // that appear after them; the cap applies to what survives.
+        let node = SecretKey::generate().public().to_string();
+        let device = DeviceId::generate();
+        // Short junk: one TXT property is capped at 255 bytes.
+        let junk = vec!["x"; MAX_ADDRS].join(",");
+        let txt = format!("{junk},192.0.2.10:4000");
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", &node),
+                ("addrs", &txt),
+            ],
+            Default::default(),
+            9,
+        );
+        let (_, addrs) = parse_resolved(&resolved).unwrap();
+        assert_eq!(addrs.len(), 1);
+        assert!(addrs.contains(&"192.0.2.10:4000".parse().unwrap()));
+
+        // The cap still bounds the surviving set.
+        let valid: Vec<String> = (0..MAX_ADDRS + 1)
+            .map(|i| format!("10.0.0.{}:1", i + 1))
+            .collect();
+        let txt = format!("{junk},{}", valid.join(","));
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", &node),
+                ("addrs", &txt),
+            ],
+            Default::default(),
+            9,
+        );
+        let (_, addrs) = parse_resolved(&resolved).unwrap();
+        assert_eq!(addrs.len(), MAX_ADDRS);
+    }
+
+    #[test]
+    fn parse_rejects_port_zero_addresses() {
+        let node = SecretKey::generate().public().to_string();
+        let device = DeviceId::generate();
+        // TXT address with port 0 is undiallable and dropped, without
+        // rejecting the rest of the announcement.
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", &node),
+                ("addrs", "192.0.2.10:0,192.0.2.11:4000"),
+            ],
+            Default::default(),
+            9,
+        );
+        let (_, addrs) = parse_resolved(&resolved).unwrap();
+        assert_eq!(addrs.len(), 1);
+        assert!(addrs.contains(&"192.0.2.11:4000".parse().unwrap()));
+
+        // Port-0-only TXT announcement yields nothing.
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", &node),
+                ("addrs", "192.0.2.10:0"),
+            ],
+            Default::default(),
+            9,
+        );
+        assert!(parse_resolved(&resolved).is_none());
+
+        // Resolved A/AAAA records with port 0 are likewise dropped.
+        let mut addresses = std::collections::HashSet::new();
+        addresses.insert(mdns_sd::ScopedIp::from(
+            "198.51.100.7".parse::<std::net::IpAddr>().unwrap(),
+        ));
+        let resolved = resolved_with_txt(
+            &[("device", device.as_str()), ("node", &node), ("addrs", "")],
+            addresses,
+            0,
+        );
+        assert!(parse_resolved(&resolved).is_none());
     }
 
     #[test]
