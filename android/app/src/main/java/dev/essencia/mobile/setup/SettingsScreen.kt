@@ -82,7 +82,7 @@ fun SettingsScreen(
     // (backup import, ADR-0075): reloads notes/tasks/trash count.
     onDataChanged: () -> Unit = {},
     // Vault-key recovery/rotation (ADR-0110 §6.3): scaffold-owned
-    // operations for the Settings > Sync "Vault key backup" group.
+    // operations for the Settings > Sync "Vault key" group.
     vaultActions: VaultKeyActions? = null,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,

@@ -229,7 +229,7 @@ class ModelsControllerTest {
                 config.copy(enableReasoning = !config.enableReasoning),
             )
             controller.refreshInstalledModels()
-            awaitCondition { controller.state.value.detailsStatusLabel == "Customised" }
+            awaitCondition { controller.state.value.detailsStatusLabel == "Customized" }
             filesDir.deleteRecursively()
         }
     }

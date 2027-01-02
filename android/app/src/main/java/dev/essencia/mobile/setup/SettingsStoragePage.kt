@@ -311,7 +311,7 @@ internal fun SettingsStoragePage(
     }
     AdwPreferencesGroup(title = "Backup") {
         AdwSwitchRow(
-            title = "Include images and voice",
+            title = "Include images and audio",
             subtitle = backupMediaSummaryText,
             checked = backupIncludeMedia,
             enabled = coreAvailable && !backupExporting && !backupImporting,

@@ -135,7 +135,7 @@ These are already coded in both repos; never re-litigate them per screen:
     Apache-2.0).** Words exist to make the screen easier to use — one job
     per text element, written with the same intentionality as spacing.
     Name things as users understand them, never by internals
-    ("Sync pictures", not "blob phase"). CTAs use active voice and say
+    ("Sync images", not "blob phase"). CTAs use active voice and say
     exactly what happens ("Download and install", "Check for updates" —
     never "Submit"/"OK"), and an action keeps the same verb through its
     flow (the button, the busy state, and the confirmation all say the
@@ -265,19 +265,26 @@ default, and tapping an active kind pill toggles it off.
   sizes in tabular mono). Trash and Pairing stay scaffold-level
   sub-screens opened from the Storage / Sync detail pages; Models is
   embedded inline in the Local Models detail page (ADR-0029). The Sync
-  detail page's Paired devices group keeps a persistent last-sync
-  readout (Slice 7a/F2): concise summary ("Synced", "Failed · …") in
-  error color while failed, plain after a success, plus a monospace
-  tabular `yyyy-MM-dd HH:mm` stamp; `SyncStateHolder.recordOutcome`
-  feeds manual and silent auto sessions and persists across restarts.
-  The Sync detail page also carries a "Vault key backup" group (ADR-0110 §6.3):
-  Export recovery key (passphrase + confirm sheet, live core entropy
-  meter, one Execute, SAF `.essencia-key` write), Restore recovery key
-  (passphrase sheet, then direct adopt on an empty vault or the
-  ADR-0090 merge/erase choice), and Rotate vault key (two-step
-  destructive confirmation carrying the invariant-3 caveat, then
-  re-seal + paired-device removal + a fresh-export offer). Onboarding
-  Step 3 carries the same restore entry for the fresh-install path.
+  detail page orders cards Paired devices → Sync options → Vault key →
+  This device (Sync problems only when non-empty). The Paired devices
+  group keeps a persistent last-sync readout (Slice 7a/F2): concise
+  summary ("Synced", "Failed · …") in error color while failed, plain
+  after a success, plus a monospace tabular `yyyy-MM-dd HH:mm` stamp;
+  `SyncStateHolder.recordOutcome` feeds manual and silent auto sessions
+  and persists across restarts. Sync options reads Sync images, Sync
+  audio (subtitle "Voice notes and Tapes."), Allow relay (VPN & 5G)
+  (subtitle "Encrypted relay for VPN or mobile data."), and Background
+  Wi-Fi sync. The Vault key group (ADR-0110 §6.3) uses three calm
+  AdwActionRows with compact trailing Secondary buttons — Export key /
+  "Save an encrypted key file offline." / Export, Restore key / "Load a
+  saved key file." / Restore, and Rotate key / "Create a new key and
+  unpair other devices." / Rotate. Those launch the existing export
+  passphrase sheet (live core entropy meter, SAF `.essencia-key` write),
+  restore flow (passphrase sheet, then direct adopt on an empty vault or
+  the ADR-0090 merge/erase choice), and rotate flow (two-step destructive
+  confirmation carrying the invariant-3 caveat, then re-seal +
+  paired-device removal + a fresh-export offer). Onboarding Step 3
+  carries the same restore entry for the fresh-install path.
   The Local Models
   root glyph is the engine glyph (`ic_engine`); Appearance theme pills are equal
   weighted thirds across the card. The Local Models card carries three
@@ -287,7 +294,7 @@ default, and tapping an active kind pill toggles it off.
   the process lives, default off, ADR-0034), followed by the
   "Engine configuration" advanced dropdown (ADR-0084/0085:
   collapsed by default behind the standard chevron header with
-  mono "Advanced"/"Customised" status; expanded: extra prompt
+  mono "Advanced"/"Customized" status; expanded: extra prompt
   instructions appended to the built-in prompt, context
   Auto/8,192/16,384, reply length, temperature — all defaulting
   to the previous compiled-in values; performance stays with

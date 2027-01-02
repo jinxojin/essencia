@@ -435,7 +435,18 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   clipped summary shows the flat Adw chevron (`EssenciaChevronToggle`)
   that expands the full message. The record
   persists across process restarts (SharedPreferences); the live
-  listener fires on the main thread only.
+  listener fires on the main thread only. The Sync detail page orders
+  cards Paired devices → Sync options → Vault key → This device (Sync
+  problems only when non-empty). Sync options reads Sync images, Sync
+  audio (subtitle "Voice notes and Tapes."), Allow relay (VPN & 5G)
+  (subtitle "Encrypted relay for VPN or mobile data."), and Background
+  Wi-Fi sync. The Vault key group (ADR-0110 §6.3) uses three calm
+  `AdwActionRow`s with compact trailing Secondary buttons — Export key /
+  "Save an encrypted key file offline." / Export, Restore key / "Load a
+  saved key file." / Restore, and Rotate key / "Create a new key and
+  unpair other devices." / Rotate — launching the existing export,
+  restore, and rotate flows. Storage's Backup card switch reads "Include
+  images and audio".
 
 - **`SettingsTapePage` cleanup (Pass 1.7, 2026-12-30; dedup 2026-12-31)** —
   speaker-model cards/download progress/delete confirmation live in Local

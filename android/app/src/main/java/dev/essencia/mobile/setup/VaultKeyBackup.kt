@@ -53,7 +53,7 @@ import uniffi.essencia_core.importVaultRecoveryEnvelope
 
 /**
  * Vault-key recovery and rotation (ADR-0110 Step 2b, §6.3): one
- * "Vault key backup" group on Settings > Sync plus the fresh-install
+ * "Vault key" group on Settings > Sync plus the fresh-install
  * onboarding restore entry. Three user-initiated foreground flows:
  *
  * - **Export** — passphrase + confirm sheet with the live core entropy

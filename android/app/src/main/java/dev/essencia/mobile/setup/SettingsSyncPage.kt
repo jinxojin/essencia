@@ -70,7 +70,7 @@ internal fun SettingsSyncPage(
     onOpenPairing: () -> Unit,
     onDataChanged: () -> Unit = {},
     // Vault-key recovery/rotation (ADR-0110 §6.3): scaffold-owned
-    // adopt/persist operations; null hides the Vault key backup group.
+    // adopt/persist operations; null hides the Vault key group.
     vaultActions: VaultKeyActions? = null,
 ) {
     val colors = EssenciaTheme.colors
@@ -78,7 +78,7 @@ internal fun SettingsSyncPage(
     val settingsScope = rememberCoroutineScope()
     val transportReady = transport != null
 
-    // Vault-key backup flows (ADR-0110 §6.3): one active sheet at a
+    // Vault-key flows (ADR-0110 §6.3): one active sheet at a
     // time; vaultBusy gates the group buttons while a flow works.
     // localPeers mirrors the scaffold's paired list so the rotation's
     // device removal shows immediately (the handle does not change,
@@ -288,37 +288,79 @@ internal fun SettingsSyncPage(
             }
         }
     }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+    AdwPreferencesGroup(title = "Sync options") {
+        AdwSwitchRow(
+            title = "Sync images",
+            checked = syncImagesPref,
+            onCheckedChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
+        )
+        EssenciaDivider()
+        AdwSwitchRow(
+            title = "Sync audio",
+            subtitle = "Voice notes and Tapes.",
+            checked = syncAudioPref,
+            onCheckedChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
+        )
+        EssenciaDivider()
+        AdwSwitchRow(
+            title = "Allow relay (VPN & 5G)",
+            subtitle = "Encrypted relay for VPN or mobile data.",
+            checked = allowRelayPref,
+            onCheckedChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
+        )
+        EssenciaDivider()
+        AdwSwitchRow(
+            title = "Background Wi-Fi sync",
+            subtitle = "Every 15 minutes · uses more battery.",
+            checked = backgroundSync,
+            onCheckedChange = { enabled ->
+                backgroundSync = enabled
+                BackgroundSyncScheduler.setEnabled(context, enabled)
+            },
+        )
+    }
     if (core != null && vaultActions != null) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
-        AdwPreferencesGroup(
-            title = "Vault key backup",
-            description = "Recover or rotate the vault key for this device.",
-        ) {
-            AdwRowContainer {
-                AdwButton(
-                    label = "Export recovery key",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Primary,
-                    enabled = !vaultBusy,
-                    onClick = { vaultSheet = "export" },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-                AdwButton(
-                    label = "Restore recovery key",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    enabled = !vaultBusy,
-                    onClick = { vaultSheet = "restore" },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-                AdwButton(
-                    label = "Rotate vault key",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    enabled = !vaultBusy,
-                    onClick = { vaultSheet = "rotate" },
-                )
-            }
+        AdwPreferencesGroup(title = "Vault key") {
+            AdwActionRow(
+                title = "Export key",
+                subtitle = "Save an encrypted key file offline.",
+                trailing = {
+                    AdwButton(
+                        label = "Export",
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = !vaultBusy,
+                        onClick = { vaultSheet = "export" },
+                    )
+                },
+            )
+            EssenciaDivider()
+            AdwActionRow(
+                title = "Restore key",
+                subtitle = "Load a saved key file.",
+                trailing = {
+                    AdwButton(
+                        label = "Restore",
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = !vaultBusy,
+                        onClick = { vaultSheet = "restore" },
+                    )
+                },
+            )
+            EssenciaDivider()
+            AdwActionRow(
+                title = "Rotate key",
+                subtitle = "Create a new key and unpair other devices.",
+                trailing = {
+                    AdwButton(
+                        label = "Rotate",
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = !vaultBusy,
+                        onClick = { vaultSheet = "rotate" },
+                    )
+                },
+            )
         }
         VaultKeyExportFlow(
             vaultActions = vaultActions,
@@ -355,37 +397,6 @@ internal fun SettingsSyncPage(
                 }
             },
             onOfferExport = { vaultSheet = "export" },
-        )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
-    AdwPreferencesGroup(title = "Sync options") {
-        AdwSwitchRow(
-            title = "Sync images",
-            checked = syncImagesPref,
-            onCheckedChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
-        )
-        EssenciaDivider()
-        AdwSwitchRow(
-            title = "Sync voice",
-            checked = syncAudioPref,
-            onCheckedChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
-        )
-        EssenciaDivider()
-        AdwSwitchRow(
-            title = "Allow relay (VPN & 5G)",
-            subtitle = "Encrypted · paired devices only.",
-            checked = allowRelayPref,
-            onCheckedChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
-        )
-        EssenciaDivider()
-        AdwSwitchRow(
-            title = "Background Wi-Fi sync",
-            subtitle = "Every 15 minutes · uses more battery.",
-            checked = backgroundSync,
-            onCheckedChange = { enabled ->
-                backgroundSync = enabled
-                BackgroundSyncScheduler.setEnabled(context, enabled)
-            },
         )
     }
     if (deviceId != null) {

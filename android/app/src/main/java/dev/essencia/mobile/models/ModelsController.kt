@@ -131,7 +131,7 @@ internal fun modelsDirUsageLabel(context: Context): String {
     return formatBytes(bytes)
 }
 
-/** Mono "Customised"/"Advanced" status beside the Details toggle —
+/** Mono "Customized"/"Advanced" status beside the Details toggle —
  *  customised when any tuning value differs from the defaults. Reads
  *  SharedPreferences: runs on the IO dispatcher, never in composition. */
 internal fun engineDetailsStatusLabel(context: Context): String {
@@ -142,7 +142,7 @@ internal fun engineDetailsStatusLabel(context: Context): String {
         tapeKindDefault = config.tapeKindDefault,
         tapeDiarizationEnabled = config.tapeDiarizationEnabled,
     )
-    return if (tuningCustomised) "Customised" else "Advanced"
+    return if (tuningCustomised) "Customized" else "Advanced"
 }
 
 /**
@@ -227,7 +227,7 @@ data class ModelsUiState(
     /** Total `filesDir/models` usage label — computed on [ModelsController.ioDispatcher]
       *  inside [ModelsController.refreshInstalledModels], never in composition. */
     val modelDirUsageLabel: String = "",
-    /** Mono "Customised"/"Advanced" status for the engine Details toggle —
+    /** Mono "Customized"/"Advanced" status for the engine Details toggle —
       *  computed on the IO dispatcher like [modelDirUsageLabel]. */
     val detailsStatusLabel: String = "Advanced",
 ) {
