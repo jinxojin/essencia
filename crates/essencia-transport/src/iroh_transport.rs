@@ -1092,6 +1092,8 @@ async fn run_session_with_blobs_timed(
                                 .last()
                                 .map(|(_, bytes)| bytes.len() as u64)
                                 .unwrap_or(0);
+                        } else if let Message::BlobAck { ok: false, .. } = &ack {
+                            stats.blob_failed += 1;
                         }
                         ack_send.write_all(&encode_frame(&ack)?).await?;
                     }
@@ -1157,14 +1159,6 @@ async fn run_session_with_blobs_timed(
             ack_send.finish()?;
             acks_written_back = true;
         }
-        // BlobWant goes out only in the post-batch phase.
-        if !want_sent && batches_done_sent && peer_batches_done && effective_offer.is_some() {
-            send.write_all(&encode_frame(&Message::BlobWant {
-                hashes: effective_wanted.clone(),
-            })?)
-            .await?;
-            want_sent = true;
-        }
         if !outbound_done && !awaiting_ack {
             match with_workspace(workspace, |db, engine| {
                 next_batch(engine, db, &peer_device, DEFAULT_BATCH_LIMIT)
@@ -1184,6 +1178,20 @@ async fn run_session_with_blobs_timed(
                 }
                 None => {}
             }
+        }
+        // BlobWant goes out only in the post-batch phase, after our own
+        // `BatchesDone` and before `BlobPhaseDone`/`Done` finish `send`.
+        if !want_sent
+            && batches_done_sent
+            && peer_batches_done
+            && effective_offer.is_some()
+            && !outbound_done
+        {
+            send.write_all(&encode_frame(&Message::BlobWant {
+                hashes: effective_wanted.clone(),
+            })?)
+            .await?;
+            want_sent = true;
         }
         // One blob frame per iteration, one blob in flight per
         // direction, and only inside the post-batch blob phase.

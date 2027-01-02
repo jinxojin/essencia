@@ -465,3 +465,127 @@ async fn two_endpoints_sync_speaker_profile_tape_segments_and_audio_blob() {
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 }
+
+/// Oversized/discarded blobs (even with garbage non-base64 chunks) and
+/// hash-mismatched active blobs must ACK `ok: false`, increment
+/// `stats.blob_failed`, leave `stats.blobs_received == 0` and
+/// `received.is_empty()`, and let the session finish cleanly.
+#[tokio::test]
+async fn rejected_blobs_send_negative_ack_and_count_blob_failed() {
+    use essencia_transport::iroh_transport::{ALPN, run_session_with_blobs};
+    use essencia_transport::{Decoder, MAX_BLOB_BYTES, Message, encode_frame};
+
+    let vault = VaultKey::generate();
+    let device_a = DeviceId::generate();
+    let device_b = DeviceId::generate();
+    let ws_b = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_b.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+
+    let lookup = memory_lookup();
+    let endpoint_a = bind_endpoint_with(&lookup).await.unwrap();
+    let endpoint_b = bind_endpoint_with(&lookup).await.unwrap();
+    advertise(&lookup, &endpoint_a);
+    advertise(&lookup, &endpoint_b);
+
+    ws_b.with(|db, _engine| {
+        db.upsert_device(
+            &device_a,
+            "A",
+            &[0u8; 32],
+            Some(&endpoint_a.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
+    .unwrap();
+
+    let oversized_hash = "a".repeat(64);
+    let mismatch_hash = "b".repeat(64);
+    let peer_b = endpoint_b.id();
+
+    let ((stats_b, received_b), acks) = tokio::join!(
+        async {
+            let incoming = endpoint_b.accept().await.expect("accept");
+            let conn = incoming.accept().expect("accepted").await.expect("conn");
+            run_session_with_blobs(conn, &ws_b, BlobExchange::default())
+                .await
+                .unwrap()
+        },
+        async {
+            let conn = endpoint_a.connect(peer_b, ALPN).await.unwrap();
+            let (mut send, mut ack_recv) = conn.open_bi().await.unwrap();
+
+            let frames = [
+                Message::Hello {
+                    device: device_a.clone(),
+                },
+                Message::BatchesDone,
+                Message::BlobWant { hashes: vec![] },
+                Message::BlobBegin {
+                    hash: oversized_hash.clone(),
+                    size: MAX_BLOB_BYTES + 1,
+                },
+                Message::BlobChunk {
+                    hash: oversized_hash.clone(),
+                    offset: 0,
+                    data: "!!!not-base64!!!".to_string(),
+                },
+                Message::BlobEnd {
+                    hash: oversized_hash.clone(),
+                },
+                Message::BlobBegin {
+                    hash: mismatch_hash.clone(),
+                    size: 3,
+                },
+                Message::BlobChunk {
+                    hash: mismatch_hash.clone(),
+                    offset: 0,
+                    // Valid URL-safe base64 for `[0, 0, 0]`, whose BLAKE3
+                    // digest does not match `"b".repeat(64)`.
+                    data: "AAAA".to_string(),
+                },
+                Message::BlobEnd {
+                    hash: mismatch_hash.clone(),
+                },
+                Message::BlobPhaseDone,
+                Message::Done,
+            ];
+            for frame in &frames {
+                send.write_all(&encode_frame(frame).unwrap()).await.unwrap();
+            }
+            send.finish().unwrap();
+
+            let (_b_ack_send, mut b_inbound) = conn.accept_bi().await.unwrap();
+            let drain_inbound = async {
+                let mut buf = [0u8; 4096];
+                while let Some(_n) = b_inbound.read(&mut buf).await.unwrap() {}
+            };
+            let read_acks = async {
+                let mut decoder = Decoder::default();
+                let mut buf = [0u8; 4096];
+                let mut acks = Vec::new();
+                while let Some(n) = ack_recv.read(&mut buf).await.unwrap() {
+                    for msg in decoder.push(&buf[..n]).unwrap() {
+                        if let Message::BlobAck { hash, ok } = msg {
+                            acks.push((hash, ok));
+                        }
+                    }
+                }
+                acks
+            };
+            let (_, acks) = tokio::join!(drain_inbound, read_acks);
+            acks
+        }
+    );
+
+    assert_eq!(stats_b.failed, 0);
+    assert_eq!(stats_b.blobs_received, 0);
+    assert_eq!(stats_b.blob_bytes_received, 0);
+    assert_eq!(stats_b.blob_failed, 2);
+    assert!(received_b.is_empty());
+    assert_eq!(acks, vec![(oversized_hash, false), (mismatch_hash, false)]);
+}
